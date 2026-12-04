@@ -26,7 +26,7 @@ from telebot.apihelper import ApiTelegramException
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # ---------------- CONFIG ----------------
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # set your bot token here or via BOT_TOKEN env var
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAFJGIVtVvEVxH1GzMcJJ5bQ_jfZ09iJLwW")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
 # Supabase Cloud Config (Persistent Database & Auto-Recovery)
