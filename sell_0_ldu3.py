@@ -47,6 +47,12 @@ PURCHASE_CHANNEL_ID = "@DARK67HACK"
 SUPPORT = "@COBRA_VC_LIVE"
 DB_PATH = Path("bot.db")
 
+# Welcome photo shown on /start: picture on top, description below it
+# (photo message with caption). Telegram file_id or a direct image URL.
+# Empty = text-only welcome (current behaviour). The user will send the
+# photo later — paste its file_id / URL here.
+WELCOME_PHOTO = ""
+
 # Pandora Digital Reseller API Config
 PANDORA_API_BASE = "https://api.pandoradigital.shop"
 DEFAULT_PANDORA_API_KEY = ""  # set your own Pandora API key here (admin can also set it in-bot)
@@ -140,8 +146,21 @@ def sbtn(text, plain=False, **kwargs):
     return StyledInlineButton(text=_with_work_icon(text, plain=plain), **kwargs)
 
 
+# KeyboardButton.style needs pyTelegramBotAPI >= 4.31.0 (Bot API 9.4).
+# Probe once at import so an older telebot falls back to unstyled buttons
+# instead of crashing the bot with TypeError at /start.
+try:
+    types.KeyboardButton(text="x", style="success")
+    _KB_STYLE_OK = True
+except TypeError:
+    _KB_STYLE_OK = False
+
+
 def kbtn(text, plain=False, **kwargs):
-    """Reply-keyboard button with the working icon (used in place of KeyboardButton)."""
+    """Reply-keyboard button with the working icon (used in place of KeyboardButton).
+    Green (style="success") like the inline buttons — Bot API 9.4 KeyboardButton.style."""
+    if _KB_STYLE_OK:
+        kwargs.setdefault("style", "success")
     return types.KeyboardButton(text=_with_work_icon(text, plain=plain), **kwargs)
 
 
@@ -370,7 +389,7 @@ def mask_buyer_name(first_name: str, username: str = None) -> str:
     return f"{base[0].upper()}*"
 
 def get_buy_deeplink(pid: int) -> str:
-    uname = BOT_USERNAME or "bot"
+    uname = BOT_USERNAME or "ZENBIO_PRO_AI"
     return f"https://t.me/{uname}?start=buy_{pid}"
 
 def get_product_category(title: str, custom_folder: str = None, api_category: str = None) -> str:
@@ -1500,6 +1519,22 @@ def main_menu_text(user):
         rate=rate,
     )
 
+
+def send_welcome(chat_id, user):
+    """Welcome after /start: picture centred on top with the description
+    below it (photo message with caption) when WELCOME_PHOTO is set;
+    otherwise the current text-only welcome. A failed photo send falls
+    back to the text welcome."""
+    text = main_menu_text(user)
+    kb = main_menu_kb(user.id)
+    if WELCOME_PHOTO:
+        try:
+            bot.send_photo(chat_id, WELCOME_PHOTO, caption=text, reply_markup=kb, parse_mode="HTML")
+            return
+        except Exception as e:
+            log.warning(f"Welcome photo send failed, falling back to text: {e}")
+    bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+
 def make_product_list_button(p) -> StyledInlineButton:
     """Full Green button when in stock, Full Red button when out of stock — NO color emojis."""
     c_title = clean_product_title(p["title"])
@@ -1714,7 +1749,7 @@ def cb_set_lang(call):
         clear_user_session(call.from_user.id)
         return render_product_page(call.message.chat.id, call.from_user.id, int(payload["pid"]), qty=1)
 
-    bot.send_message(call.message.chat.id, main_menu_text(call.from_user), reply_markup=main_menu_kb(call.from_user.id))
+    send_welcome(call.message.chat.id, call.from_user)
 
 @bot.message_handler(commands=["admin"])
 def cmd_admin(message):
@@ -2772,15 +2807,18 @@ def stock_add1_step(message, pid, token=None):
         return
     if message.text and message.text.strip() == "/done":
         _flow_end()
+        _announce_pending_stock(pid)
         return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
+        _STOCK_ANNOUNCE_PENDING.pop(pid, None)
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     txt = (message.text or "").strip()
     if not txt:
         bot.reply_to(message, "✄ Empty piece — send the stock text, or /done to finish.", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
     add_stock_pieces(pid, [txt])
+    _STOCK_ANNOUNCE_PENDING[pid] = _STOCK_ANNOUNCE_PENDING.get(pid, 0) + 1
     bot.reply_to(message, f"✙ Piece added. Unsold now: <code>{count_unsold_stock(pid)}</code>. Send another piece, or /done to finish.", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
 
@@ -2797,6 +2835,8 @@ def stock_bulk_step(message, pid, token=None):
         return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
     n = add_stock_pieces(pid, txt.splitlines())
     _flow_end()
+    if n > 0:
+        announce_product(pid, added=n)
     bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
     show_stock_mgr(message.chat.id, pid)
 
@@ -2963,9 +3003,11 @@ def cb_stock_mgr(call):
     if data.startswith("adm:stock_mgr:"):
         bot.answer_callback_query(call.id)
         _flow_end()
+        _announce_pending_stock(pid)
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
         bot.answer_callback_query(call.id)
+        _STOCK_ANNOUNCE_PENDING[pid] = 0
         kb = types.InlineKeyboardMarkup()
         kb.add(sbtn("𓏴 Done", style="danger", callback_data=f"adm:stock_mgr:{pid}"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
@@ -3045,6 +3087,7 @@ def admin_kb():
         sbtn(sb_lbl, callback_data="adm:supabase_menu", style="success"),
         sbtn("✮ Broadcast (All)", callback_data="adm:broadcast_all", style="success"),
         sbtn("✮ Broadcast Product", callback_data="adm:bcast_prod_menu", style="success"),
+        sbtn(f"✮ Announcement: {'Linked' if get_announce_group_id() else 'Not Linked'}", plain=True, callback_data="adm:announce_menu", style="success"),
         sbtn("𓏴 Close", style="danger", callback_data="adm:close"),
     )
     return kb
@@ -3061,6 +3104,38 @@ def show_admin_panel(chat_id):
     )
     bot.send_message(chat_id, text, reply_markup=admin_kb(), parse_mode="HTML")
 
+def _show_announce_menu(chat_id, msg_id=None, note=None):
+    """Admin → Announcement Group: linked chat id + Clear/Relink option."""
+    gid = get_announce_group_id()
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    if gid:
+        kb.add(sbtn("𓏴 Clear / Relink", style="danger", callback_data="adm:announce_clear"))
+    kb.add(sbtn("Back to Admin", callback_data="adm:back_edit", style="success"))
+    if gid:
+        text = (
+            "✮ <b>Announcement Group</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"✮ <b>Linked group chat id:</b> <code>{gid}</code>\n\n"
+            "New products and stock refills are posted here automatically.\n"
+            "To link a different group: tap Clear / Relink, then add the bot to the new group."
+        )
+    else:
+        text = (
+            "✮ <b>Announcement Group</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "ⓘ <b>Not linked yet.</b>\n\n"
+            "Add the bot to a Telegram group and it links automatically (first group wins). "
+            "New products and stock refills will then be posted there."
+        )
+    if note:
+        text = f"{note}\n\n{text}"
+    try:
+        if msg_id:
+            bot.edit_message_text(text, chat_id, msg_id, reply_markup=kb, parse_mode="HTML")
+        else:
+            raise Exception("no msg_id")
+    except Exception:
+        bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("adm:"))
 def cb_admin(call):
     if call.from_user.id != ADMIN_ID:
@@ -3073,7 +3148,9 @@ def cb_admin(call):
         # Admin Cancel: discard the in-progress draft. Any pending text step
         # was already neutralised by the clear_step_handler above, and the
         # flow session is cleared so a late message cannot resume the flow.
+        # A cancelled one-by-one stock session is not announced either.
         clear_user_session(ADMIN_ID)
+        _STOCK_ANNOUNCE_PENDING.clear()
         try:
             bot.edit_message_text("𓏴 Cancelled.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         except Exception:
@@ -3133,6 +3210,16 @@ def cb_admin(call):
             bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         except Exception:
             pass
+
+    elif action == "announce_menu":
+        _show_announce_menu(call.message.chat.id, call.message.message_id)
+
+    elif action == "announce_clear":
+        # Clear the link; the next group the bot is added to wins (relink).
+        set_announce_group_id("")
+        _STOCK_ANNOUNCE_PENDING.clear()
+        _show_announce_menu(call.message.chat.id, call.message.message_id,
+                            note="𓏴 Announcement link cleared. Add the bot to a group to link it again.")
 
     elif action == "markup_menu":
         g_mk = get_global_markup()
@@ -3698,6 +3785,110 @@ def addprod_step_finish(message, data):
     _create_addprod_product(message.chat.id, data, reply_to=message)
 
 
+# ============================================================
+#  ANNOUNCEMENT GROUP — auto-post new products + stock refills
+# ============================================================
+# The bot auto-registers the FIRST group/supergroup it is added to as the
+# announcement group (see on_bot_chat_member below). The chat id is stored
+# in settings, so it survives restarts. First group added wins; later adds
+# are ignored. Announce posts go ONLY to that group, and ONLY for two
+# events: a new product is created, and stock is added (bulk / one-by-one
+# session end). No posts for edits, deletes, deposits, orders or delivery.
+ANNOUNCE_GROUP_KEY = "announce_group_id"
+
+# Pieces added during an in-progress one-by-one stock session, per product.
+# Announced once when the session ends (/done or the Done button); a Cancel
+# discards the pending count. In-memory only — a restart mid-session just
+# loses the pending announce, never the stock itself.
+_STOCK_ANNOUNCE_PENDING = {}
+
+
+def get_announce_group_id():
+    """Registered announcement group chat id, or None."""
+    try:
+        v = get_setting(ANNOUNCE_GROUP_KEY, "")
+        return int(v) if str(v).strip() else None
+    except Exception:
+        return None
+
+
+def set_announce_group_id(chat_id):
+    set_setting(ANNOUNCE_GROUP_KEY, str(chat_id))
+
+
+def _announce_price_str(price) -> str:
+    try:
+        return f"${float(price):.2f}"
+    except Exception:
+        return f"${price}"
+
+
+def announce_product(pid, added=None):
+    """Post a new-product / restock announcement to the registered group.
+    pid: product id. added: pieces added in this event (None = not a
+    stock-add event). Silent no-op when no group is registered or the
+    product is gone. Format (no colourful emoji, B&W icons only):
+    product name (no icon) / Added / Current stock / Price, then a
+    full-width blue Buy Now button deep-linking to the bot."""
+    gid = get_announce_group_id()
+    if not gid:
+        return
+    p = get_product(pid)
+    if not p:
+        return
+    title = clean_product_title(p["title"])
+    price = _announce_price_str(p["price"])
+    dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+    lines = [f"<b>{safe_html(fancy(title))}</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    if dtype == "manual":
+        lines.append(f"⛃ Price: <code>{price}</code>")
+        lines.append("✮ Type: Manual")
+    else:
+        total = count_unsold_stock(pid)
+        if added is not None and added > 0:
+            lines.append(f"✙ Added: <code>{added}</code>")
+        lines.append(f"𓏴 Current stock: <code>{total}</code>")
+        lines.append(f"⛃ Price: <code>{price}</code>")
+    kb = types.InlineKeyboardMarkup()
+    # Plain "Buy Now" (no working icon — this button copies the reference
+    # post design), blue primary style, URL deep-link into the bot.
+    kb.add(StyledInlineButton(text="Buy Now", style="primary", url=get_buy_deeplink(pid)))
+    try:
+        bot.send_message(gid, "\n".join(lines), reply_markup=kb, parse_mode="HTML")
+    except Exception as e:
+        log.warning(f"Announcement post failed for group {gid}: {e}")
+
+
+def _announce_pending_stock(pid):
+    """Announce the pieces added in a finished one-by-one stock session."""
+    n = _STOCK_ANNOUNCE_PENDING.pop(pid, 0)
+    if n > 0:
+        announce_product(pid, added=n)
+
+
+@bot.my_chat_member_handler()
+def on_bot_chat_member(update):
+    """Auto-register the announcement group: my_chat_member fires only for
+    the bot's own membership changes. First group added wins; if the bot is
+    removed/kicked from the registered group, the registration is cleared.
+    (Polling uses no allowed_updates filter, so these updates arrive.)"""
+    try:
+        chat = update.chat
+        if chat.type not in ("group", "supergroup"):
+            return
+        new_status = update.new_chat_member.status
+        if new_status in ("member", "administrator"):
+            if get_announce_group_id() is None:
+                set_announce_group_id(chat.id)
+                log.info(f"Announcement group registered: {chat.id} ({chat.title})")
+        elif new_status in ("left", "kicked"):
+            if get_announce_group_id() == chat.id:
+                set_announce_group_id("")
+                log.info(f"Announcement group cleared (bot removed): {chat.id}")
+    except Exception as e:
+        log.warning(f"my_chat_member handler error: {e}")
+
+
 def _create_addprod_product(chat_id, data, reply_to=None):
     """Insert the wizard product and announce it. Called from the wizard
     finish step (real user message) and from the MANUAL type-picker callback
@@ -3722,6 +3913,9 @@ def _create_addprod_product(chat_id, data, reply_to=None):
     pieces = data.get("pieces") or []
     if pieces:
         add_stock_pieces(pid, pieces)
+    # Announce the new product to the group (AUTO: Added = initial pieces;
+    # MANUAL: price + type only, no stock lines). Silent if no group linked.
+    announce_product(pid, added=data.get("stock", 0) if dtype == "auto" else None)
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
