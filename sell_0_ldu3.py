@@ -588,6 +588,22 @@ def ensure_extended_schema():
         if "parent_id" not in folder_cols:
             con.execute("ALTER TABLE custom_folders ADD COLUMN parent_id INTEGER DEFAULT NULL")
 
+        # FILE STOCK (2026-12-04): a stock piece may be a file (APK, ZIP,
+        # PDF, photo, video) instead of text. New columns only — existing
+        # text rows keep kind='text' via the DEFAULT; no row is touched,
+        # no data is ever deleted by this migration.
+        stock_cols = [r["name"] for r in con.execute("PRAGMA table_info(stock_items)").fetchall()]
+        if "kind" not in stock_cols:
+            con.execute("ALTER TABLE stock_items ADD COLUMN kind TEXT DEFAULT 'text'")
+        if "file_id" not in stock_cols:
+            con.execute("ALTER TABLE stock_items ADD COLUMN file_id TEXT DEFAULT NULL")
+        if "file_name" not in stock_cols:
+            con.execute("ALTER TABLE stock_items ADD COLUMN file_name TEXT DEFAULT NULL")
+        if "file_size" not in stock_cols:
+            con.execute("ALTER TABLE stock_items ADD COLUMN file_size INTEGER DEFAULT NULL")
+        if "mime_type" not in stock_cols:
+            con.execute("ALTER TABLE stock_items ADD COLUMN mime_type TEXT DEFAULT NULL")
+
         dep_cols = [r["name"] for r in con.execute("PRAGMA table_info(deposit_requests)").fetchall()]
         if "bdt_amount" not in dep_cols:
             con.execute("ALTER TABLE deposit_requests ADD COLUMN bdt_amount REAL DEFAULT 0.0")
@@ -1059,25 +1075,39 @@ def count_unsold_stock(pid: int) -> int:
 
 
 def add_stock_pieces(pid: int, pieces) -> int:
-    """Add one stock row per piece (bulk paste: one line = one piece)."""
-    pieces = [p.strip() for p in pieces if (p or "").strip()]
-    if not pieces:
+    """Add one stock row per piece. A piece is either a text string or a
+    file-piece dict {kind, file_id, file_name, file_size, mime_type}.
+    Text pieces behave exactly as before; a file piece stores the
+    Telegram file_id so the file can be re-sent at delivery time.
+    Returns how many rows were inserted."""
+    rows = []
+    for p in pieces or []:
+        if _piece_is_file(p):
+            rows.append((pid, _file_piece_label(p), p.get("kind"), p.get("file_id"),
+                         p.get("file_name"), p.get("file_size"), p.get("mime_type")))
+        elif isinstance(p, str) and p.strip():
+            rows.append((pid, p.strip(), "text", None, None, None, None))
+        elif isinstance(p, dict) and (p.get("content") or "").strip():
+            rows.append((pid, str(p["content"]).strip(), "text", None, None, None, None))
+    if not rows:
         return 0
     with db() as con:
         con.executemany(
-            "INSERT INTO stock_items(product_id, content, sold) VALUES(?,?,0)",
-            [(pid, p) for p in pieces],
+            "INSERT INTO stock_items(product_id, content, kind, file_id, file_name, file_size, mime_type, sold) VALUES(?,?,?,?,?,?,?,0)",
+            rows,
         )
         con.commit()
     refresh_stock_count(pid)
-    return len(pieces)
+    return len(rows)
 
 
 def pop_stock_pieces(pid: int, qty: int):
-    """Take the qty oldest unsold pieces and mark them sold. None if not enough."""
+    """Take the qty oldest unsold pieces and mark them sold. None if not
+    enough. Returns a list of piece dicts {id, kind, content, file_id,
+    file_name, file_size, mime_type} — text pieces carry kind='text'."""
     with db() as con:
         rows = con.execute(
-            "SELECT id, content FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT ?",
+            "SELECT id, kind, content, file_id, file_name, file_size, mime_type FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT ?",
             (pid, qty),
         ).fetchall()
         if len(rows) < qty:
@@ -1086,7 +1116,7 @@ def pop_stock_pieces(pid: int, qty: int):
         con.executemany("UPDATE stock_items SET sold=1 WHERE id=?", [(i,) for i in ids])
         con.commit()
     refresh_stock_count(pid)
-    return [r["content"] for r in rows]
+    return [dict(r) for r in rows]
 
 
 def refresh_stock_count(pid: int):
@@ -1115,6 +1145,101 @@ def _download_txt_document(message):
         return None, "download"
 
 
+def _fmt_file_size(n):
+    """Human size, e.g. 1.2 MB ('' when unknown)."""
+    try:
+        n = int(n or 0)
+    except Exception:
+        return ""
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _piece_is_file(piece):
+    """True for a file-piece dict (file / photo / video)."""
+    return isinstance(piece, dict) and (piece.get("kind") in ("file", "photo", "video"))
+
+
+def _file_piece_label(piece):
+    """Short display label for a file piece (DB content + admin lists):
+    'FILE: vpn.apk (12.3 MB)'."""
+    name = ((piece or {}).get("file_name") or "file")
+    size = _fmt_file_size((piece or {}).get("file_size"))
+    return f"FILE: {name}" + (f" ({size})" if size else "")
+
+
+def _piece_label(piece):
+    """Display string for any piece: text content, or the FILE label."""
+    if _piece_is_file(piece):
+        return _file_piece_label(piece)
+    if isinstance(piece, dict):
+        return piece.get("content") or ""
+    return str(piece or "")
+
+
+def _file_piece_from_message(message):
+    """Build a file-piece dict from a document / photo / video message.
+    Returns ('txt', None) for a .txt document (caller keeps the text
+    path), (dict, None) for any other file, (None, 'empty') when the
+    message carries no file at all. Any extension is accepted."""
+    doc = getattr(message, "document", None)
+    if doc is not None:
+        fname = (doc.file_name or "").lower()
+        if fname.endswith(".txt"):
+            return "txt", None
+        return {
+            "kind": "file",
+            "file_id": doc.file_id,
+            "file_name": doc.file_name or "file",
+            "file_size": getattr(doc, "file_size", None),
+            "mime_type": getattr(doc, "mime_type", "") or "",
+        }, None
+    photo = getattr(message, "photo", None)
+    if photo:
+        biggest = photo[-1]
+        return {
+            "kind": "photo",
+            "file_id": biggest.file_id,
+            "file_name": "photo.jpg",
+            "file_size": getattr(biggest, "file_size", None),
+            "mime_type": "image/jpeg",
+        }, None
+    video = getattr(message, "video", None)
+    if video is not None:
+        return {
+            "kind": "video",
+            "file_id": video.file_id,
+            "file_name": getattr(video, "file_name", None) or "video.mp4",
+            "file_size": getattr(video, "file_size", None),
+            "mime_type": getattr(video, "mime_type", "") or "video/mp4",
+        }, None
+    return None, "empty"
+
+
+def _file_size_note(piece):
+    """Warning when a file is over Telegram's 50 MB bot send limit — the
+    bot cannot deliver it later, the buyer gets the support contact."""
+    size = (piece or {}).get("file_size")
+    if size and int(size) > 50 * 1024 * 1024:
+        return " ⚠ This file is over Telegram's 50 MB send limit — buyers will get the support contact instead of the file."
+    return ""
+
+
+def _stock_preview(row):
+    """One-line preview for a stock row in admin lists: file pieces show
+    their file name (+ size); text pieces show the first 32 chars."""
+    kind = row["kind"] if "kind" in row.keys() else "text"
+    if kind in ("file", "photo", "video"):
+        return _file_piece_label({
+            "file_name": row["file_name"] if "file_name" in row.keys() else None,
+            "file_size": row["file_size"] if "file_size" in row.keys() else None,
+        })
+    return (row["content"] or "")[:32].replace("\n", " ")
+
+
 def _draft_append(pid, text):
     if (text or "").strip():
         _STOCK_DRAFTS.setdefault(pid, []).append(text.strip())
@@ -1126,6 +1251,16 @@ def _draft_text(pid):
 
 def _draft_clear(pid):
     _STOCK_DRAFTS.pop(pid, None)
+    # File pieces queued in the same one-by-one session go with the draft.
+    _FILE_DRAFTS.pop(pid, None)
+
+
+def _file_draft_append(pid, piece):
+    _FILE_DRAFTS.setdefault(pid, []).append(piece)
+
+
+def _file_draft_count(pid):
+    return len(_FILE_DRAFTS.get(pid, []))
 
 
 def get_live_usdt_bdt_rate(force_refresh=False):
@@ -2481,32 +2616,72 @@ def _split_long_text(text, limit=4000):
     return chunks or [""]
 
 
+def _send_file_piece(chat_id, piece, caption):
+    """Re-send one file piece to the buyer using its stored file_id.
+    Returns True on success, False when Telegram refuses it (e.g. the
+    file is over the 50 MB bot send limit)."""
+    kind = (piece or {}).get("kind")
+    try:
+        if kind == "photo":
+            bot.send_photo(chat_id, piece["file_id"], caption=caption)
+        elif kind == "video":
+            bot.send_video(chat_id, piece["file_id"], caption=caption)
+        else:
+            bot.send_document(chat_id, piece["file_id"], caption=caption)
+        return True
+    except Exception as e:
+        log.warning(f"file delivery failed: {e}")
+        return False
+
+
 def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_id=None, reply_markup=None):
-    """Send the order-delivered confirmation. `pieces` are raw delivery
-    strings (one stock piece each). A delivery longer than Telegram's
-    4096-char message limit is split into consecutive messages (by lines,
-    max 4000 chars each) after a short confirmation."""
-    deliv_text = "\n".join(f"<code>{safe_html(piece)}</code>" for piece in pieces)
+    """Send the order-delivered confirmation. `pieces` are stock pieces:
+    text strings (legacy) or piece dicts {kind, content, file_id, ...}.
+    Text pieces render inline (split >4096 chars, as before); file
+    pieces are re-sent with send_document / send_photo / send_video
+    using the stored file_id. A file Telegram refuses (e.g. over the
+    50 MB bot send limit) is reported to the buyer with the support
+    handle instead of failing silently."""
+    norm = []
+    for p in pieces or []:
+        norm.append(p if isinstance(p, dict) else {"kind": "text", "content": str(p)})
+    text_pieces = [p for p in norm if not _piece_is_file(p)]
+    file_pieces = [p for p in norm if _piece_is_file(p)]
+    deliv_lines = []
+    for p in text_pieces:
+        deliv_lines.append(f"<code>{safe_html(p.get('content') or '')}</code>")
+    for p in file_pieces:
+        deliv_lines.append(f"<code>{safe_html(_file_piece_label(p))}</code>")
+    deliv_text = "\n".join(deliv_lines)
     full = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=deliv_text)
     if len(full) <= 4000:
         if edit_msg_id:
             try:
-                return bot.edit_message_text(full, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
+                bot.edit_message_text(full, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
             except Exception:
-                pass
-        return bot.send_message(chat_id, full, reply_markup=reply_markup, parse_mode="HTML")
-    note = "✙ Delivery sent below in parts:" if not is_bn(user_id) else "✙ ডেলিভারি নিচে ভাগ করে পাঠানো হলো:"
-    head = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=note)
-    if edit_msg_id:
-        try:
-            bot.edit_message_text(head, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
-        except Exception:
-            bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
+                bot.send_message(chat_id, full, reply_markup=reply_markup, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, full, reply_markup=reply_markup, parse_mode="HTML")
     else:
-        bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
-    for piece in pieces:
-        for chunk in _split_long_text(piece, 4000):
-            bot.send_message(chat_id, f"<code>{safe_html(chunk)}</code>", parse_mode="HTML")
+        note = "✙ Delivery sent below in parts:" if not is_bn(user_id) else "✙ ডেলিভারি নিচে ভাগ করে পাঠানো হলো:"
+        head = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=note)
+        if edit_msg_id:
+            try:
+                bot.edit_message_text(head, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
+            except Exception:
+                bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
+        for p in text_pieces:
+            for chunk in _split_long_text(p.get("content") or "", 4000):
+                bot.send_message(chat_id, f"<code>{safe_html(chunk)}</code>", parse_mode="HTML")
+    for p in file_pieces:
+        if not _send_file_piece(chat_id, p, caption=title):
+            bot.send_message(
+                chat_id,
+                f"✄ Could not send <code>{safe_html(p.get('file_name') or 'file')}</code> here (Telegram file limit) — contact support {SUPPORT} for the file.",
+                parse_mode="HTML",
+            )
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("prod:") or c.data.startswith("qty:"))
@@ -2664,7 +2839,7 @@ def cb_buy_bal(call):
             con.commit()
         return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
-    deliv_text = "\n".join(f"<code>{safe_html(piece)}</code>" for piece in pieces)
+    deliv_text = "\n".join(f"<code>{safe_html(_piece_label(piece))}</code>" for piece in pieces)
     with db() as con:
         con.execute("UPDATE orders SET status='approved_ready', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_text, oid))
         con.commit()
@@ -2969,7 +3144,7 @@ def cb_admin_order_decision(call):
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(sbtn("✙𓏴 Pick from Stock", callback_data=f"adm_ord_pick:{oid}", style="success"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
-        bot.send_message(call.message.chat.id, f"✪ Send delivery for <code>{o['order_code']}</code> (Gmail / password / link) — or pick a piece from stock:", reply_markup=kb, parse_mode="HTML")
+        bot.send_message(call.message.chat.id, f"✪ Send delivery for <code>{o['order_code']}</code> (Gmail / password / link — or attach a file) — or pick a piece from stock:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("manual_flow", {"oid": oid})
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_draft_step, oid, _tok)
     else:
@@ -3012,6 +3187,7 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
         f"Type: <code>{dtype.upper()}</code> | Unsold pieces: <code>{unsold}</code> | stock_int: <code>{p['stock_int']}</code>\n\n"
         "One piece = one text block (link + Gmail + password together is ONE piece).\n"
         "Send several messages / .txt files for one piece — they join into one.\n"
+        "Any file (APK, ZIP, PDF, photo, video) is one file piece.\n"
         "Each piece sells ONCE and is never resold."
     )
     if msg_id:
@@ -3021,53 +3197,67 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
 
 
 def stock_add1_step(message, pid, token=None):
-    """One-by-one stock: the admin sends text message(s) and/or .txt
-    document(s); each is APPENDED to a draft piece. Done (/done or the
-    Done button) saves the whole draft as ONE piece. Cancel discards it.
-    This is what makes a long text + a long link sent as two messages
+    """One-by-one stock: the admin sends text message(s), .txt
+    document(s) and/or ANY file (APK, ZIP, PDF, photo, video). Text
+    chunks are APPENDED to a draft piece; each file becomes its own
+    queued piece. Done (/done or the Done button) saves the whole draft
+    as ONE text piece (if any) plus one piece per file. Cancel discards
+    it. This is what makes a long text + a long link sent as two messages
     become one buyable piece instead of two half pieces."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
         return
     if message.text and message.text.strip() == "/done":
         _flow_end()
         draft = _draft_text(pid)
+        files = _FILE_DRAFTS.pop(pid, [])
         _draft_clear(pid)
-        if not draft:
+        if not draft and not files:
             _STOCK_ANNOUNCE_PENDING.pop(pid, None)
             return show_stock_mgr(message.chat.id, pid)
-        add_stock_pieces(pid, [draft])
-        announce_product(pid, added=1)
-        bot.reply_to(message, f"✙ Piece saved (1 piece). Unsold now: <code>{count_unsold_stock(pid)}</code>.")
+        pieces = ([draft] if draft else []) + files
+        n = add_stock_pieces(pid, pieces)
+        if n > 0:
+            announce_product(pid, added=n)
+        bot.reply_to(message, f"✙ {n} piece(s) saved. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
         return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
         _draft_clear(pid)
         _STOCK_ANNOUNCE_PENDING.pop(pid, None)
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    if message.document:
-        text, err = _download_txt_document(message)
-        if err == "only_txt":
-            bot.reply_to(message, "✄ Only .txt files are supported for stock. Send a .txt file, text, or /done.", reply_markup=_cancel_kb())
-            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
-        if err:
+    added_file = None
+    if message.document or message.photo or message.video:
+        piece, _err = _file_piece_from_message(message)
+        if piece == "txt":
+            text, err = _download_txt_document(message)
+            if err:
+                bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+                return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+            if message.caption:
+                _draft_append(pid, message.caption)
+            _draft_append(pid, text)
+        elif piece is None:
             bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
-        if message.caption:
-            _draft_append(pid, message.caption)
-        _draft_append(pid, text)
+        else:
+            _file_draft_append(pid, piece)
+            added_file = piece
     else:
         txt = (message.text or "").strip()
         if not txt:
-            bot.reply_to(message, "✄ Empty — send the stock text or a .txt file, or /done to finish.", reply_markup=_cancel_kb())
+            bot.reply_to(message, "✄ Empty — send the stock text, a .txt file or any file, or /done to finish.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
         _draft_append(pid, txt)
     n_chars = len(_draft_text(pid))
-    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars so far. Send more text / a .txt file, or /done to save it as ONE piece.", reply_markup=_cancel_kb())
+    n_files = _file_draft_count(pid)
+    extra = f" + <code>{n_files}</code> file(s)" if n_files else ""
+    note = _file_size_note(added_file) if added_file else ""
+    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars{extra} so far. Send more text / a .txt file / any file, or /done to save.{note}", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
-
 def stock_bulk_step(message, pid, token=None):
-    """Bulk stock: each non-empty line = one piece. Accepts text pastes AND
-    .txt files; several messages/files accumulate until Done."""
+    """Bulk stock: each non-empty line = one piece, and each file
+    (any type: APK, ZIP, PDF, photo, video) = one piece. Accepts text
+    pastes AND .txt files; several messages/files accumulate until Done."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
         return
     if message.text and message.text.strip() == "/done":
@@ -3083,21 +3273,25 @@ def stock_bulk_step(message, pid, token=None):
         _STOCK_BULK_PENDING.pop(pid, None)
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     pieces = []
-    if message.document:
-        text, err = _download_txt_document(message)
-        if err == "only_txt":
-            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or paste the pieces (one per line), or /done.", reply_markup=_cancel_kb())
-            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
-        if err:
+    if message.document or message.photo or message.video:
+        piece, _err = _file_piece_from_message(message)
+        if piece == "txt":
+            text, err = _download_txt_document(message)
+            if err:
+                bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+                return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
+            if message.caption:
+                pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
+            pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        elif piece is None:
             bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
-        if message.caption:
-            pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
-        pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        else:
+            pieces.append(piece)
     else:
         txt = (message.text or "").strip()
         if not txt:
-            bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /done.", reply_markup=_cancel_kb())
+            bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), a .txt file or any file, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
         pieces = [ln.strip() for ln in txt.splitlines() if ln.strip()]
     if not pieces:
@@ -3105,11 +3299,14 @@ def stock_bulk_step(message, pid, token=None):
         return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
     _STOCK_BULK_PENDING.setdefault(pid, []).extend(pieces)
     total = len(_STOCK_BULK_PENDING[pid])
-    bot.reply_to(message, f"✙ {len(pieces)} pieces queued (<code>{total}</code> total). Send more, or /done to save.", reply_markup=_cancel_kb())
+    note = "".join(_file_size_note(p) for p in pieces if _piece_is_file(p))
+    bot.reply_to(message, f"✙ {len(pieces)} pieces queued (<code>{total}</code> total). Send more, or /done to save.{note}", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
-
 def manual_deliver_draft_step(message, oid, token=None):
-    """Manual delivery: admin types the delivery; it is held as a draft for Verify."""
+    """Manual delivery: admin types the delivery OR attaches a file
+    (document / photo / video); it is held as a draft for Verify. A
+    .txt document contributes its text, exactly like typed text. A file
+    draft re-sends the stored file_id to the buyer on Verify."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("manual_flow", token):
         return
     o = get_order(oid)
@@ -3118,13 +3315,39 @@ def manual_deliver_draft_step(message, oid, token=None):
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled — order stays Pending.", reply_markup=admin_kb())
-    content = (message.text or "").strip()
+    content = None
+    piece = None
+    if message.document or message.photo or message.video:
+        piece, _err = _file_piece_from_message(message)
+        if piece == "txt":
+            text, err = _download_txt_document(message)
+            if err:
+                _ord_cancel_kb = types.InlineKeyboardMarkup()
+                _ord_cancel_kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
+                bot.reply_to(message, "✄ Could not read that file — try again.", reply_markup=_ord_cancel_kb)
+                return bot.register_next_step_handler_by_chat_id(message.chat.id, manual_deliver_draft_step, oid, token)
+            content = (text or "").strip()
+            if message.caption:
+                content = ((message.caption.strip() + "\n" + content) if content else message.caption.strip())
+            piece = None
+        elif piece is None:
+            _ord_cancel_kb = types.InlineKeyboardMarkup()
+            _ord_cancel_kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
+            bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, attach a file, or Cancel below.", reply_markup=_ord_cancel_kb)
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, manual_deliver_draft_step, oid, token)
+        else:
+            content = _file_piece_label(piece)
+    else:
+        content = (message.text or "").strip()
     if not content:
         _ord_cancel_kb = types.InlineKeyboardMarkup()
         _ord_cancel_kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
-        bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, or Cancel below.", reply_markup=_ord_cancel_kb)
+        bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, attach a file, or Cancel below.", reply_markup=_ord_cancel_kb)
         return bot.register_next_step_handler_by_chat_id(message.chat.id, manual_deliver_draft_step, oid, token)
-    set_user_session(ADMIN_ID, "manual_draft", {"oid": oid, "content": content, "stock_item_id": None})
+    draft = {"oid": oid, "content": content, "stock_item_id": None}
+    if piece is not None:
+        draft["piece"] = piece
+    set_user_session(ADMIN_ID, "manual_draft", draft)
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn("✪ Verify & Send to Buyer", style="success", callback_data=f"adm_ord_verify:{oid}"),
@@ -3137,8 +3360,6 @@ def manual_deliver_draft_step(message, oid, token=None):
         "Tap <b>Verify &amp; Send</b> to deliver it to the buyer, or Cancel to keep the order Pending.",
         reply_markup=kb, parse_mode="HTML",
     )
-
-
 def cb_manual_verify_flow(call):
     """adm_ord_pick / adm_ord_pickitem / adm_ord_verify / adm_ord_cancel."""
     bot.clear_step_handler_by_chat_id(call.message.chat.id)
@@ -3154,7 +3375,7 @@ def cb_manual_verify_flow(call):
     if act == "adm_ord_pick":
         with db() as con:
             rows = con.execute(
-                "SELECT id, content FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT 20",
+                "SELECT id, kind, content, file_id, file_name, file_size, mime_type FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT 20",
                 (pid,),
             ).fetchall()
         if not rows:
@@ -3162,7 +3383,7 @@ def cb_manual_verify_flow(call):
             return
         kb = types.InlineKeyboardMarkup(row_width=1)
         for r in rows:
-            preview = (r["content"] or "")[:32].replace("\n", " ")
+            preview = _stock_preview(r)
             kb.add(sbtn(f"Piece #{r['id']} — {preview}", callback_data=f"adm_ord_pickitem:{oid}:{r['id']}", style="success"))
         kb.add(sbtn("Back", callback_data=f"adm_ord_man:{oid}", style="success"))
         bot.edit_message_text(
@@ -3174,12 +3395,15 @@ def cb_manual_verify_flow(call):
     if act == "adm_ord_pickitem":
         sid = int(parts[2])
         with db() as con:
-            r = con.execute("SELECT content FROM stock_items WHERE id=? AND product_id=? AND sold=0", (sid, pid)).fetchone()
+            r = con.execute("SELECT id, kind, content, file_id, file_name, file_size, mime_type FROM stock_items WHERE id=? AND product_id=? AND sold=0", (sid, pid)).fetchone()
         if not r:
             bot.answer_callback_query(call.id, "That piece is gone.")
             return
         content = r["content"]
-        set_user_session(ADMIN_ID, "manual_draft", {"oid": oid, "content": content, "stock_item_id": sid})
+        draft = {"oid": oid, "content": content, "stock_item_id": sid}
+        if (r["kind"] or "text") in ("file", "photo", "video"):
+            draft["piece"] = {"kind": r["kind"], "file_id": r["file_id"], "file_name": r["file_name"], "file_size": r["file_size"], "mime_type": r["mime_type"]}
+        set_user_session(ADMIN_ID, "manual_draft", draft)
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
             sbtn("✪ Verify & Send to Buyer", style="success", callback_data=f"adm_ord_verify:{oid}"),
@@ -3200,6 +3424,7 @@ def cb_manual_verify_flow(call):
             bot.answer_callback_query(call.id, "Draft expired — open the order again.")
             return
         content = draft.get("content", "")
+        piece = draft.get("piece")
         sid = draft.get("stock_item_id")
         with db() as con:
             con.execute("UPDATE orders SET delivery_data=?, status='approved_ready', updated_at=datetime('now') WHERE id=?", (content, oid))
@@ -3212,7 +3437,7 @@ def cb_manual_verify_flow(call):
             _send_delivery_message(
                 o["user_id"], o["user_id"], o["order_code"],
                 safe_html(clean_product_title(o["product_title"])),
-                int(o["quantity"] or 1), [content],
+                int(o["quantity"] or 1), [piece] if piece else [content],
                 reply_markup=main_menu_kb(o["user_id"]),
             )
         except Exception:
@@ -3297,11 +3522,11 @@ def cb_stock_mgr(call):
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
         if mode == "one":
             prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — ONE PIECE):</b> পিসটা পাঠান — টেক্সট, লিঙ্ক, Gmail, পাসওয়ার্ড একসাথে। "
-                      "লম্বা হলে কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন, সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:")
+                      "লম্বা হলে কয়েকটা মেসেজে, .txt ফাইলে বা যেকোনো ফাইলে (APK, ZIP, ছবি, ভিডিও) পাঠাতে পারবেন, সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:")
             handler = addprod_step_stock_one
         else:
             prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — BULK):</b> স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। "
-                      "শেষ হলে Done চাপুন বা <code>/done</code> লিখুন (স্টক না থাকলে <code>skip</code> লিখুন):")
+                      "শেষ হলে Done চাপুন বা <code>/done</code> লিখুন (স্টক না থাকলে <code>skip</code> লিখুন)। যেকোনো ফাইল (APK, ZIP, ছবি, ভিডিও) পাঠালে একটা ফাইল = একটা পিস হবে:")
             handler = addprod_step_stock_bulk
         bot.send_message(call.message.chat.id, prompt, reply_markup=kb, parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, handler, sess)
@@ -3322,10 +3547,13 @@ def cb_stock_mgr(call):
         _flow_end()
         # Done for a one-by-one session: save the draft as ONE piece first.
         draft = _draft_text(pid)
+        files = _FILE_DRAFTS.pop(pid, [])
         _draft_clear(pid)
-        if draft:
-            add_stock_pieces(pid, [draft])
-            announce_product(pid, added=1)
+        pieces = ([draft] if draft else []) + files
+        if pieces:
+            n = add_stock_pieces(pid, pieces)
+            if n > 0:
+                announce_product(pid, added=n)
         _announce_pending_stock(pid)
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
@@ -3334,7 +3562,7 @@ def cb_stock_mgr(call):
         kb = types.InlineKeyboardMarkup()
         kb.add(sbtn("𓏴 Done", style="danger", callback_data=f"adm:stock_mgr:{pid}"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
-        bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। লম্বা পিস হলে কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন — সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
+        bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। লম্বা পিস হলে কয়েকটা মেসেজে, .txt ফাইলে বা যেকোনো ফাইলে (APK, ZIP, ছবি, ভিডিও) পাঠাতে পারবেন — সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid, _tok)
     if data.startswith("adm:stock_bulk:"):
@@ -3343,13 +3571,13 @@ def cb_stock_mgr(call):
         kb = types.InlineKeyboardMarkup()
         kb.add(sbtn("✙ Done", style="success", callback_data=f"adm:stock_done:{pid}"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
-        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
+        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, আর যেকোনো ফাইল (APK, ZIP, ছবি, ভিডিও) পাঠালে একটা ফাইল = একটা পিস হবে। কয়েকটা মেসেজ/ফাইল একসাথে হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid, _tok)
     if data.startswith("adm:stock_list:"):
         with db() as con:
             rows = con.execute(
-                "SELECT id, content, sold FROM stock_items WHERE product_id=? ORDER BY id DESC LIMIT 15",
+                "SELECT id, kind, content, file_id, file_name, file_size, mime_type, sold FROM stock_items WHERE product_id=? ORDER BY id DESC LIMIT 15",
                 (pid,),
             ).fetchall()
         if not rows:
@@ -3359,7 +3587,7 @@ def cb_stock_mgr(call):
         for r in rows:
             if r["sold"]:
                 continue
-            preview = (r["content"] or "")[:32].replace("\n", " ")
+            preview = _stock_preview(r)
             kb.add(sbtn(f"✄ Del #{r['id']} — {preview}", callback_data=f"adm:stock_del:{r['id']}:{pid}", style="danger"))
         kb.add(sbtn("Back to Stock Manager", callback_data=f"adm:stock_mgr:{pid}", style="success"))
         bot.edit_message_text(
@@ -3480,6 +3708,7 @@ def cb_admin(call):
         _STOCK_ANNOUNCE_PENDING.clear()
         _STOCK_DRAFTS.clear()
         _STOCK_BULK_PENDING.clear()
+        _FILE_DRAFTS.clear()
         try:
             bot.edit_message_text("𓏴 Cancelled.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         except Exception:
@@ -4185,7 +4414,8 @@ def addprod_step_desc(message, data):
     )
 
 def addprod_step_stock_one(message, data):
-    """AUTO wizard, ONE PIECE mode: text / .txt chunks accumulate into ONE piece."""
+    """AUTO wizard, ONE PIECE mode: text / .txt chunks accumulate into ONE
+    piece; each attached file (any type) becomes an extra piece."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
@@ -4193,32 +4423,36 @@ def addprod_step_stock_one(message, data):
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     if message.text and message.text.strip() == "/done":
         return _addprod_stock_finish(message.chat.id, data)
-    if message.document:
-        text, err = _download_txt_document(message)
-        if err == "only_txt":
-            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or text, or /done.", reply_markup=_cancel_kb())
-            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
-        if err:
+    if message.document or message.photo or message.video:
+        piece, _err = _file_piece_from_message(message)
+        if piece == "txt":
+            text, err = _download_txt_document(message)
+            if err:
+                bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+                return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
+            if message.caption:
+                data.setdefault("chunks", []).append(message.caption.strip())
+            data.setdefault("chunks", []).append((text or "").strip())
+        elif piece is None:
             bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
-        if message.caption:
-            data.setdefault("chunks", []).append(message.caption.strip())
-        data.setdefault("chunks", []).append((text or "").strip())
+        else:
+            data.setdefault("files", []).append(piece)
     else:
         txt = (message.text or "").strip()
         if not txt:
-            bot.reply_to(message, "✄ Empty — send the piece text or a .txt file, or /done.", reply_markup=_cancel_kb())
+            bot.reply_to(message, "✄ Empty — send the piece text, a .txt file or any file, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
         data.setdefault("chunks", []).append(txt)
     set_user_session(ADMIN_ID, "addprod", data)
     n_chars = len("\n".join(data.get("chunks", [])))
-    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars so far. Send more, or /done to finish.", reply_markup=_cancel_kb())
+    n_files = len(data.get("files", []))
+    extra = f" + <code>{n_files}</code> file(s)" if n_files else ""
+    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars{extra}. Send more, or /done to finish.", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
-
-
 def addprod_step_stock_bulk(message, data):
-    """AUTO wizard, BULK mode: each non-empty line = one piece; several
-    messages / .txt files accumulate until Done."""
+    """AUTO wizard, BULK mode: each non-empty line = one piece; each file
+    (any type) = one piece; several messages / files accumulate until Done."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
@@ -4226,19 +4460,23 @@ def addprod_step_stock_bulk(message, data):
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     if message.text and message.text.strip() == "/done":
         return _addprod_stock_finish(message.chat.id, data)
-    if message.document:
-        text, err = _download_txt_document(message)
-        if err == "only_txt":
-            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or paste the pieces (one per line), or /done.", reply_markup=_cancel_kb())
-            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
-        if err:
+    if message.document or message.photo or message.video:
+        piece, _err = _file_piece_from_message(message)
+        if piece == "txt":
+            text, err = _download_txt_document(message)
+            if err:
+                bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+                return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
+            pieces = []
+            if message.caption:
+                pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
+            pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+            data.setdefault("pieces", []).extend(pieces)
+        elif piece is None:
             bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
             return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
-        pieces = []
-        if message.caption:
-            pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
-        pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-        data.setdefault("pieces", []).extend(pieces)
+        else:
+            data.setdefault("pieces", []).append(piece)
     else:
         txt = (message.text or "").strip()
         if txt.lower() == "skip":
@@ -4251,23 +4489,21 @@ def addprod_step_stock_bulk(message, data):
     total = len(data.get("pieces", []))
     bot.reply_to(message, f"✙ {total} pieces queued. Send more, or /done to finish.", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
-
-
 def _addprod_stock_finish(chat_id, data):
     """Create the wizard product from the accumulated stock draft.
-    ONE PIECE mode: all chunks joined into one piece. BULK mode: the
-    accumulated lines are the pieces. Folder was chosen up front."""
+    ONE PIECE mode: all chunks joined into one piece, plus one piece per
+    attached file. BULK mode: the accumulated lines / files are the
+    pieces. Folder was chosen up front."""
     if not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     mode = (data or {}).get("stock_mode", "bulk")
     if mode == "one":
         draft = "\n".join(c for c in (data.get("chunks") or []) if (c or "").strip()).strip()
-        data["pieces"] = [draft] if draft else []
+        data["pieces"] = ([draft] if draft else []) + list(data.get("files") or [])
     else:
-        data["pieces"] = [p for p in (data.get("pieces") or []) if (p or "").strip()]
+        data["pieces"] = [p for p in (data.get("pieces") or []) if (isinstance(p, dict) or (p or "").strip())]
     data["stock"] = len(data["pieces"])
     _create_addprod_product(chat_id, data)
-
 # ============================================================
 #  ANNOUNCEMENT GROUP — auto-post new products + stock refills
 # ============================================================
@@ -4287,6 +4523,10 @@ _STOCK_ANNOUNCE_PENDING = {}
 # One-by-one stock drafts: pid -> list of text chunks (messages + .txt
 # files) that become ONE piece when the admin taps Done / sends /done.
 _STOCK_DRAFTS = {}
+# One-by-one stock drafts: pid -> list of file pieces (any file type:
+# APK, ZIP, PDF, photo, video) queued in the session; each becomes ONE
+# stock piece when the admin taps Done / sends /done. Cancel discards.
+_FILE_DRAFTS = {}
 # Bulk stock sessions: pid -> list of queued pieces (one line each),
 # saved when the admin taps Done / sends /done.
 _STOCK_BULK_PENDING = {}
