@@ -111,9 +111,17 @@ def fancy(text: str) -> str:
     return "".join(out)
 
 
-def _with_work_icon(text: str) -> str:
-    """Append the working icon (spec) to a button label, keeping it short."""
+def _with_work_icon(text: str, plain: bool = False) -> str:
+    """Append the working icon (spec) to a button label, keeping it short.
+    Button labels use the bold-serif display font (fancy) for Latin letters
+    and digits; icons, Bangla text and the working icon pass through
+    unchanged. The byte cap below applies to the converted text.
+    Set plain=True for labels that must stay fully readable in plain text
+    (product labels with title/price/stock, Back buttons) — fancy() is
+    skipped so the 60-byte cap cannot truncate them."""
     txt = str(text or "").strip()
+    if not plain:
+        txt = fancy(txt)
     if txt.endswith("⬩➤"):
         return txt
     if len((txt + " ⬩➤").encode("utf-8")) > 60:
@@ -122,19 +130,19 @@ def _with_work_icon(text: str) -> str:
     return txt + " ⬩➤"
 
 
-def ibtn(text, **kwargs):
+def ibtn(text, plain=False, **kwargs):
     """Inline button with the working icon (used in place of InlineKeyboardButton)."""
-    return types.InlineKeyboardButton(text=_with_work_icon(text), **kwargs)
+    return types.InlineKeyboardButton(text=_with_work_icon(text, plain=plain), **kwargs)
 
 
-def sbtn(text, **kwargs):
+def sbtn(text, plain=False, **kwargs):
     """Styled inline button with the working icon (used in place of StyledInlineButton)."""
-    return StyledInlineButton(text=_with_work_icon(text), **kwargs)
+    return StyledInlineButton(text=_with_work_icon(text, plain=plain), **kwargs)
 
 
-def kbtn(text, **kwargs):
+def kbtn(text, plain=False, **kwargs):
     """Reply-keyboard button with the working icon (used in place of KeyboardButton)."""
-    return types.KeyboardButton(text=_with_work_icon(text), **kwargs)
+    return types.KeyboardButton(text=_with_work_icon(text, plain=plain), **kwargs)
 
 
 def is_bn(user_id: int) -> bool:
@@ -330,7 +338,9 @@ class StyledInlineButton(types.InlineKeyboardButton):
         return json.dumps(self.to_dict())
 
 def make_stock_button(text: str, in_stock: bool, **kwargs) -> StyledInlineButton:
-    return StyledInlineButton(text=_with_work_icon(text), style="success" if in_stock else "danger", **kwargs)
+    # Product labels stay plain text (title | price | stock) — fancy() would
+    # blow up the 60-byte cap and truncate the price/stock info.
+    return StyledInlineButton(text=_with_work_icon(text, plain=True), style="success" if in_stock else "danger", **kwargs)
 
 def safe_html(text) -> str:
     if text is None:
@@ -720,6 +730,29 @@ def clear_user_session(user_id: int):
     with db() as con:
         con.execute("DELETE FROM user_sessions WHERE user_id=?", (user_id,))
         con.commit()
+
+# ---- Admin multi-step flow guard (Cancel safety) ----
+# A text step is registered with register_next_step_handler_by_chat_id.
+# Tapping Cancel clears that handler (cb_admin does it on entry) AND clears
+# the flow session below, so a message that was already in flight cannot
+# resume a cancelled flow: every admin step verifies its flow token first.
+def _flow_begin(kind, payload=None):
+    token = uuid.uuid4().hex[:8]
+    set_user_session(ADMIN_ID, kind, {**(payload or {}), "flow_token": token})
+    return token
+
+def _flow_ok(kind, token):
+    st, sess = get_user_session(ADMIN_ID)
+    return bool(token) and st == kind and isinstance(sess, dict) and sess.get("flow_token") == token
+
+def _flow_end():
+    clear_user_session(ADMIN_ID)
+
+def _cancel_kb():
+    """Red Cancel button for admin multi-step prompts (admin panel only)."""
+    kb = types.InlineKeyboardMarkup()
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+    return kb
 
 def save_user(user):
     with db() as con:
@@ -1495,7 +1528,9 @@ def folders_kb(user_id: int):
         if oos_mode == "hide" and not product_in_stock(p):
             continue
         stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-        if "is_home" in p.keys() and p["is_home"] == 1:
+        _folder = (p["folder_name"] or "").strip() if "folder_name" in p.keys() else ""
+        if (not _folder) or ("is_home" in p.keys() and p["is_home"] == 1):
+            # Direct product: no category (folder_name NULL) or put on Home.
             home_products.append(p)
         else:
             f_cat = get_product_category(p["title"], p["folder_name"], p["category_raw"] if "category_raw" in p.keys() else None)
@@ -1530,7 +1565,7 @@ def folders_kb(user_id: int):
         sbtn(t(user_id, "btn_wallet"), callback_data="my_balance", style="success"),
         sbtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu", style="success"),
     )
-    kb.row(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
+    kb.row(sbtn(t(user_id, "btn_back_main"), plain=True, callback_data="main", style="success"))
     return kb
 
 def products_in_cat_kb(user_id: int, folder_id: int):
@@ -1544,14 +1579,16 @@ def products_in_cat_kb(user_id: int, folder_id: int):
     for p in products:
         if "is_home" in p.keys() and p["is_home"] == 1:
             continue
+        if "folder_name" in p.keys() and not (p["folder_name"] or "").strip():
+            continue  # direct product — shown on the Shop top level, not in a folder
         p_cat = get_product_category(p["title"], p["folder_name"], p["category_raw"] if "category_raw" in p.keys() else None)
         if p_cat == cat_name:
             if oos_mode == "hide" and not product_in_stock(p):
                 continue
             kb.add(make_product_list_button(p))
             count += 1
-    kb.add(sbtn(t(user_id, "btn_back_cats"), callback_data="shop_folders", style="success"))
-    kb.add(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
+    kb.add(sbtn(t(user_id, "btn_back_cats"), plain=True, callback_data="shop_folders", style="success"))
+    kb.add(sbtn(t(user_id, "btn_back_main"), plain=True, callback_data="main", style="success"))
     return kb, cat_name, count
 
 def product_detail_kb(user_id: int, pid, qty=1, stk=1):
@@ -1693,6 +1730,31 @@ def cmd_cancel(message):
     clear_user_session(message.from_user.id)
     bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
 
+@bot.message_handler(commands=["shop"])
+def cmd_shop(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
+    clear_user_session(message.from_user.id)
+    if not ensure_user_ready_msg(message):
+        return
+    uid = message.from_user.id
+    bot.send_message(message.chat.id, t(uid, "shop_header"), reply_markup=folders_kb(uid), parse_mode="HTML")
+
+@bot.message_handler(commands=["wallet"])
+def cmd_wallet(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
+    clear_user_session(message.from_user.id)
+    if not ensure_user_ready_msg(message):
+        return
+    show_wallet_view(message.chat.id, message.from_user)
+
+@bot.message_handler(commands=["orders"])
+def cmd_orders(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
+    clear_user_session(message.from_user.id)
+    if not ensure_user_ready_msg(message):
+        return
+    show_user_orders_view(message.chat.id, message.from_user.id)
+
 def ensure_user_ready_msg(message) -> bool:
     save_user(message.from_user)
     if not get_user_lang(message.from_user.id):
@@ -1734,12 +1796,12 @@ def handle_bottom_reply_buttons(message):
         kb.add(
             sbtn(t(uid, "btn_chat"), callback_data="live_chat", style="success"),
             sbtn(f"✮ {SUPPORT}", url=f"https://t.me/{SUPPORT.lstrip('@')}", style="success"),
-            sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"),
+            sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"),
         )
         bot.send_message(message.chat.id, t(uid, "support_msg"), reply_markup=kb)
     elif act == "about":
         kb = types.InlineKeyboardMarkup()
-        kb.add(sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"))
+        kb.add(sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"))
         bot.send_message(message.chat.id, t(uid, "about_msg"), reply_markup=kb)
 
 @bot.callback_query_handler(func=lambda c: c.data == "verify")
@@ -1821,7 +1883,7 @@ def show_wallet_view(chat_id, user, edit_msg_id=None):
         sbtn(t(uid, "btn_add_bal"), style="success", callback_data="deposit_menu"),
         sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
         sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
-        sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"),
+        sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"),
     )
     if edit_msg_id:
         try:
@@ -2373,7 +2435,7 @@ def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
         kb = types.InlineKeyboardMarkup()
         kb.add(
             sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
-            sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"),
+            sbtn(t(user_id, "btn_back_main"), plain=True, callback_data="main", style="success"),
         )
         msg_txt = t(user_id, "no_orders")
         if edit_msg_id:
@@ -2389,7 +2451,7 @@ def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
             f"{o['order_code']} | {clean_product_title(o['product_title'])[:16]} x{o['quantity'] or 1} ({o['status']})",
             callback_data=f"my_ord:{o['id']}"
         , style="success"))
-    kb.add(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
+    kb.add(sbtn(t(user_id, "btn_back_main"), plain=True, callback_data="main", style="success"))
     text = t(user_id, "orders_history")
     if edit_msg_id:
         try:
@@ -2551,7 +2613,7 @@ def cb_about(call):
     bot.answer_callback_query(call.id)
     uid = call.from_user.id
     kb = types.InlineKeyboardMarkup()
-    kb.add(sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"))
+    kb.add(sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"))
     try:
         bot.edit_message_text(t(uid, "about_msg"), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
     except Exception:
@@ -2642,6 +2704,7 @@ def admin_edit_deposit_step(message, dep_id):
 def cb_admin_order_decision(call):
     if call.from_user.id != ADMIN_ID:
         return bot.answer_callback_query(call.id, "Unauthorized", show_alert=True)
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
     act, oid_s = call.data.split(":")
     oid = int(oid_s)
     o = get_order(oid)
@@ -2650,11 +2713,13 @@ def cb_admin_order_decision(call):
 
     if act == "adm_ord_man":
         bot.answer_callback_query(call.id)
+        bot.clear_step_handler_by_chat_id(call.message.chat.id)
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(sbtn("✙𓏴 Pick from Stock", callback_data=f"adm_ord_pick:{oid}", style="success"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
         bot.send_message(call.message.chat.id, f"✪ Send delivery for <code>{o['order_code']}</code> (Gmail / password / link) — or pick a piece from stock:", reply_markup=kb, parse_mode="HTML")
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_draft_step, oid)
+        _tok = _flow_begin("manual_flow", {"oid": oid})
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_draft_step, oid, _tok)
     else:
         with db() as con:
             con.execute("UPDATE orders SET status='rejected', updated_at=datetime('now') WHERE id=?", (oid,))
@@ -2702,42 +2767,56 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
         bot.send_message(chat_id, txt, reply_markup=kb, parse_mode="HTML")
 
 
-def stock_add1_step(message, pid):
-    if message.from_user.id != ADMIN_ID:
+def stock_add1_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
         return
     if message.text and message.text.strip() == "/done":
+        _flow_end()
         return show_stock_mgr(message.chat.id, pid)
-    txt = (message.text or "").strip()
-    if not txt:
-        return bot.reply_to(message, "✄ Empty piece — send the stock text, or /done to finish.")
-    add_stock_pieces(pid, [txt])
-    bot.reply_to(message, f"✙ Piece added. Unsold now: <code>{count_unsold_stock(pid)}</code>. Send another piece, or /done to finish.")
-    bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid)
-
-
-def stock_bulk_step(message, pid):
-    if message.from_user.id != ADMIN_ID:
-        return
     if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     txt = (message.text or "").strip()
     if not txt:
-        return bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /cancel.")
+        bot.reply_to(message, "✄ Empty piece — send the stock text, or /done to finish.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+    add_stock_pieces(pid, [txt])
+    bot.reply_to(message, f"✙ Piece added. Unsold now: <code>{count_unsold_stock(pid)}</code>. Send another piece, or /done to finish.", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+
+
+def stock_bulk_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    txt = (message.text or "").strip()
+    if not txt:
+        bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
     n = add_stock_pieces(pid, txt.splitlines())
+    _flow_end()
     bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
     show_stock_mgr(message.chat.id, pid)
 
 
-def manual_deliver_draft_step(message, oid):
+def manual_deliver_draft_step(message, oid, token=None):
     """Manual delivery: admin types the delivery; it is held as a draft for Verify."""
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id != ADMIN_ID or not _flow_ok("manual_flow", token):
         return
     o = get_order(oid)
     if not o:
         return bot.reply_to(message, "✄ Order not found.")
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled — order stays Pending.", reply_markup=admin_kb())
     content = (message.text or "").strip()
     if not content:
-        return bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, or Cancel below.")
+        _ord_cancel_kb = types.InlineKeyboardMarkup()
+        _ord_cancel_kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
+        bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, or Cancel below.", reply_markup=_ord_cancel_kb)
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, manual_deliver_draft_step, oid, token)
     set_user_session(ADMIN_ID, "manual_draft", {"oid": oid, "content": content, "stock_item_id": None})
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
@@ -2755,6 +2834,7 @@ def manual_deliver_draft_step(message, oid):
 
 def cb_manual_verify_flow(call):
     """adm_ord_pick / adm_ord_pickitem / adm_ord_verify / adm_ord_cancel."""
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
     parts = call.data.split(":")
     act = parts[0]
     oid = int(parts[1]) if len(parts) > 1 else None
@@ -2849,13 +2929,17 @@ def cb_stock_mgr(call):
     if call.from_user.id != ADMIN_ID:
         bot.answer_callback_query(call.id, "ⓘ Admin only.")
         return
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
     data = call.data
     if data.startswith("adm:addtype:"):
-        dtype = data.split(":")[2]
         _stype, sess = get_user_session(ADMIN_ID)
-        sess = sess if (_stype == "addprod_type" and isinstance(sess, dict)) else {}
+        sess = sess if (_stype == "addprod" and isinstance(sess, dict) and sess.get("flow_token")) else {}
+        if not sess:
+            bot.answer_callback_query(call.id, "Session expired — start again.")
+            return
+        dtype = data.split(":")[2]
         sess["dtype"] = dtype
-        clear_user_session(ADMIN_ID)
+        set_user_session(ADMIN_ID, "addprod", sess)
         bot.answer_callback_query(call.id)
         bot.edit_message_text(
             f"✪ Type: <b>{dtype.upper()}</b> selected.",
@@ -2865,35 +2949,34 @@ def cb_stock_mgr(call):
             bot.send_message(
                 call.message.chat.id,
                 "✙ <b>ধাপ ৪/৫ (AUTO):</b> স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b> (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। না থাকলে <code>skip</code> লিখুন:",
-                parse_mode="HTML",
+                reply_markup=_cancel_kb(), parse_mode="HTML",
             )
             bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_stock_bulk, sess)
         else:
-            # Manual: no stock upfront — go straight to the folder step.
+            # Manual: no stock upfront, folder already chosen — create it now.
             sess["pieces"] = []
             sess["stock"] = 0
-            bot.send_message(
-                call.message.chat.id,
-                "✮𓏲ּ𝄢 <b>ধাপ ৫/৫ (MANUAL):</b> ক্যাটাগরি/সেকশনের নাম লিখুন (যেমন: <code>Muse</code>) অথবা <code>skip</code> লিখুন:",
-                parse_mode="HTML",
-            )
-            bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_folder, sess)
+            _create_addprod_product(call.message.chat.id, sess)
         return
 
     pid = int(data.split(":")[2])
     if data.startswith("adm:stock_mgr:"):
         bot.answer_callback_query(call.id)
+        _flow_end()
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
         bot.answer_callback_query(call.id)
         kb = types.InlineKeyboardMarkup()
         kb.add(sbtn("𓏴 Done", style="danger", callback_data=f"adm:stock_mgr:{pid}"))
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
         bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। শেষ হলে <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
-        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid)
+        _tok = _flow_begin("stock_flow", {"pid": pid})
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid, _tok)
     if data.startswith("adm:stock_bulk:"):
         bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b>। বাতিল করতে <code>/cancel</code>:", parse_mode="HTML")
-        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid)
+        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b>। বাতিল করতে <code>/cancel</code>:", reply_markup=_cancel_kb(), parse_mode="HTML")
+        _tok = _flow_begin("stock_flow", {"pid": pid})
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid, _tok)
     if data.startswith("adm:stock_list:"):
         with db() as con:
             rows = con.execute(
@@ -2986,7 +3069,17 @@ def cb_admin(call):
     action = call.data.split(":", 1)[1]
     bot.answer_callback_query(call.id)
 
-    if action == "dash":
+    if action == "cancel_flow":
+        # Admin Cancel: discard the in-progress draft. Any pending text step
+        # was already neutralised by the clear_step_handler above, and the
+        # flow session is cleared so a late message cannot resume the flow.
+        clear_user_session(ADMIN_ID)
+        try:
+            bot.edit_message_text("𓏴 Cancelled.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        except Exception:
+            bot.send_message(call.message.chat.id, "𓏴 Cancelled.", reply_markup=admin_kb())
+
+    elif action == "dash":
         st, bal_data = api_get_balance()
         api_bal = f"${bal_data.get('available_balance', 'N/A')}" if st == 200 and isinstance(bal_data, dict) else f"Err({st})"
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
@@ -3185,14 +3278,62 @@ def cb_admin(call):
         kb.add(sbtn("Back to Admin", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✿ <b>Products &amp; Descriptions Manager</b>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
-    # Guided Step-by-Step New Product Wizard
+    # Guided Step-by-Step New Product Wizard — first pick DIRECT or CATEGORY.
     elif action == "addprod":
-        bot.edit_message_text(
-            "✙ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৫)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "✿ প্রোডাক্টের <b>নাম (Title)</b> লিখে পাঠান (বা /cancel):",
-            call.message.chat.id, call.message.message_id, parse_mode="HTML"
+        _flow_begin("addprod", {})
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(
+            sbtn("✿ DIRECT PRODUCT — Shop Top Level", style="success", callback_data="adm:addprod_direct"),
+            sbtn("✿ CATEGORY PRODUCT — Inside a Category", style="success", callback_data="adm:addprod_cat"),
+            sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"),
         )
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_title)
+        bot.edit_message_text(
+            "✙ <b>নতুন প্রোডাক্ট যোগ করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "প্রোডাক্ট কোথায় থাকবে?\n\n"
+            "<b>DIRECT PRODUCT</b> — Shop-এর উপরে সরাসরি দেখাবে\n"
+            "<b>CATEGORY PRODUCT</b> — কোনো ক্যাটাগরির ভিতরে থাকবে",
+            call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
+        )
+
+    elif action == "addprod_direct":
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        _tok = _sess["flow_token"]
+        _sess["folder"] = None
+        set_user_session(ADMIN_ID, "addprod", _sess)
+        _send_addprod_title_prompt(call.message.chat.id, _tok)
+
+    elif action == "addprod_cat":
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        kb = types.InlineKeyboardMarkup(row_width=2)
+        for f in get_active_folders()[:24]:
+            kb.add(sbtn(f"{f['name']}", callback_data=f"adm:addprod_cat:{f['id']}", style="success"))
+        kb.add(sbtn("✙ New Category", style="success", callback_data="adm:addprod_catnew"))
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+        bot.edit_message_text("✿ ক্যাটাগরি বেছে নিন:", call.message.chat.id, call.message.message_id, reply_markup=kb)
+
+    elif action.startswith("addprod_cat:"):
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        f_row = get_folder_by_id(int(action.split(":")[1]))
+        if not f_row:
+            return bot.answer_callback_query(call.id, "Category not found.")
+        _tok = _sess["flow_token"]
+        _sess["folder"] = f_row["name"]
+        set_user_session(ADMIN_ID, "addprod", _sess)
+        _send_addprod_title_prompt(call.message.chat.id, _tok)
+
+    elif action == "addprod_catnew":
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        _tok = _sess["flow_token"]
+        bot.edit_message_text("✿ নতুন ক্যাটাগরির নাম লিখে পাঠান:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_newcat_step, _tok)
 
     elif action.startswith("edit:"):
         pid = int(action.split(":")[1])
@@ -3279,28 +3420,33 @@ def cb_admin(call):
 
     elif action.startswith("eprice:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("🃜 Send new Price (USDT):", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_price_step(m, pid))
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "price"})
+        bot.edit_message_text("🃜 Send new Price (USDT):", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_price_step(m, pid, _t))
 
     elif action.startswith("etitle:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("✄ Send new Title:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_field(m, pid, "title"))
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "title"})
+        bot.edit_message_text("✄ Send new Title:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_field(m, pid, "title", _t))
 
     elif action.startswith("einfo:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("✄ প্রোডাক্টের নতুন <b>বিবরণ (Description)</b> লিখে পাঠান:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_field(m, pid, "info_text"))
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "info_text"})
+        bot.edit_message_text("✄ প্রোডাক্টের নতুন <b>বিবরণ (Description)</b> লিখে পাঠান:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_field(m, pid, "info_text", _t))
 
     elif action.startswith("estock:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("✿ Send stock integer:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_stock_step(m, pid))
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "stock"})
+        bot.edit_message_text("✿ Send stock integer:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_stock_step(m, pid, _t))
 
     elif action.startswith("eapi:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("ⓘ Send API Product ID (or <code>none</code>):", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_api_id_step(m, pid))
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "api"})
+        bot.edit_message_text("ⓘ Send API Product ID (or <code>none</code>):", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_api_id_step(m, pid, _t))
 
     elif action.startswith("efolder:"):
         pid = int(action.split(":")[1])
@@ -3338,8 +3484,9 @@ def cb_admin(call):
         bot.edit_message_text("✿ <b>Manage Categories</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "folder_add":
-        bot.edit_message_text("✿ Send new Category name:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (ensure_folder_exists(m.text), bot.reply_to(m, "✪ Added!", reply_markup=admin_kb())))
+        _tok = _flow_begin("folder_flow", {})
+        bot.edit_message_text("✿ Send new Category name:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, folder_add_step, _tok)
 
     elif action.startswith("folder_del:"):
         fid = int(action.split(":")[1])
@@ -3428,34 +3575,85 @@ def cb_admin(call):
         show_admin_panel(call.message.chat.id)
 
 # ---------------- STEP-BY-STEP NEW PRODUCT WIZARD ----------------
-def addprod_step_title(message):
-    if message.from_user.id != ADMIN_ID:
+def folder_add_step(message, token):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("folder_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    name = (message.text or "").strip()
+    if not name:
+        bot.reply_to(message, "𓏴 Empty name — send the category name, or tap Cancel below.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, folder_add_step, token)
+    ensure_folder_exists(name)
+    _flow_end()
+    bot.reply_to(message, "✪ Added!", reply_markup=admin_kb())
+
+def _send_addprod_title_prompt(chat_id, token):
+    _stype, _sess = get_user_session(ADMIN_ID)
+    _folder = _sess.get("folder") if (_stype == "addprod" and isinstance(_sess, dict)) else None
+    bot.send_message(
+        chat_id,
+        "✙ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৫)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        "✿ প্রোডাক্টের <b>নাম (Title)</b> লিখে পাঠান (বা /cancel):",
+        reply_markup=_cancel_kb(), parse_mode="HTML",
+    )
+    bot.register_next_step_handler_by_chat_id(chat_id, addprod_step_title, {"folder": _folder, "flow_token": token})
+
+def addprod_newcat_step(message, token):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    name = (message.text or "").strip()
+    if not name:
+        bot.reply_to(message, "𓏴 Empty name — send the category name, or tap Cancel below.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_newcat_step, token)
+    ensure_folder_exists(name)
+    _stype, _sess = get_user_session(ADMIN_ID)
+    if _stype == "addprod" and isinstance(_sess, dict):
+        _sess["folder"] = name
+        set_user_session(ADMIN_ID, "addprod", _sess)
+    _send_addprod_title_prompt(message.chat.id, token)
+
+def addprod_step_title(message, data):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     title = clean_product_title(message.text or "")
     if not title:
+        _flow_end()
         return bot.reply_to(message, "𓏴 Invalid title. Cancelled.", reply_markup=admin_kb())
-    bot.reply_to(message, f"🃜 <b>ধাপ ২/৫:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):")
-    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, {"title": title})
+    data = dict(data or {})
+    data["title"] = title
+    bot.reply_to(message, f"🃜 <b>ধাপ ২/৫:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, data)
 
 def addprod_step_price(message, data):
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     try:
         data["price"] = round(float(message.text.strip()), 2)
     except Exception:
-        bot.reply_to(message, "𓏴 সঠিক দাম লিখুন (যেমন: <code>1.50</code>):")
+        bot.reply_to(message, "𓏴 সঠিক দাম লিখুন (যেমন: <code>1.50</code>):", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, data)
-    bot.reply_to(message, "✄ <b>ধাপ ৩/৫:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:")
+    bot.reply_to(message, "✄ <b>ধাপ ৩/৫:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_desc, data)
 
 def addprod_step_desc(message, data):
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     desc = (message.text or "").strip()
     data["info_text"] = f"✿ <b>{safe_html(data['title'])}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n✄ {safe_html(desc)}"
@@ -3465,8 +3663,9 @@ def addprod_step_desc(message, data):
     kb.add(
         sbtn("✮ AUTO — Instant Delivery From Stock", style="success", callback_data="adm:addtype:auto"),
         sbtn("✮𓏲ּ𝄢 MANUAL — Admin Delivers After Order", style="success", callback_data="adm:addtype:manual"),
+        sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"),
     )
-    set_user_session(ADMIN_ID, "addprod_type", data)
+    set_user_session(ADMIN_ID, "addprod", data)
     bot.reply_to(
         message,
         "✪ <b>ধাপ ৪/৫:</b> প্রোডাক্টের ধরন বেছে নিন:\n\n<b>AUTO</b> — কেনার সাথে সাথে স্টক থেকে ডেলিভারি\n<b>MANUAL</b> — অর্ডারের পর অ্যাডমিন ডেলিভারি দিবে",
@@ -3476,9 +3675,10 @@ def addprod_step_desc(message, data):
 
 def addprod_step_stock_bulk(message, data):
     """AUTO products: collect stock pieces — one line = one piece."""
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     txt = (message.text or "").strip()
     pieces = []
@@ -3486,37 +3686,39 @@ def addprod_step_stock_bulk(message, data):
         pieces = [ln.strip() for ln in txt.splitlines() if ln.strip()]
     data["pieces"] = pieces
     data["stock"] = len(pieces)
-    bot.reply_to(message, f"✙ {len(pieces)}টি স্টক পিস যোগ হবে।\n\n✿ <b>ধাপ ৫/৫:</b> ক্যাটাগরি/সেকশনের নাম লিখুন (যেমন: <code>Muse</code>) অথবা <code>skip</code> লিখুন:")
-    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_folder, data)
-
-def addprod_step_folder(message, data):
-    if message.from_user.id != ADMIN_ID:
-        return
-    if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    txt = (message.text or "").strip()
-    data["folder"] = get_product_category(data["title"]) if txt.lower() == "skip" or not txt else txt
+    # Folder was already chosen up front — create the product now.
     addprod_step_finish(message, data)
 
 def addprod_step_finish(message, data):
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
+        _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    _create_addprod_product(message.chat.id, data, reply_to=message)
+
+
+def _create_addprod_product(chat_id, data, reply_to=None):
+    """Insert the wizard product and announce it. Called from the wizard
+    finish step (real user message) and from the MANUAL type-picker callback
+    (no user message — call.message.from_user is the bot there)."""
     # No API-ID step any more (spec): new products are local, AUTO or MANUAL.
     dtype = data.get("dtype", "auto")
-    ensure_folder_exists(data["folder"])
+    _folder = data.get("folder")
+    if _folder:
+        ensure_folder_exists(_folder)
     with db() as con:
         cur = con.execute(
             """INSERT INTO products(
                 title, info_text, price, api_product_id, api_base_price, custom_markup,
                 is_home, folder_name, stock_display, stock_int, delivery_type, active
             ) VALUES(?,?,?,NULL,NULL,0.0,0,?,?,?, ?,1)""",
-            (data["title"], data["info_text"], data["price"], data["folder"], str(data.get("stock", 0)), data.get("stock", 0), dtype)
+            (data["title"], data["info_text"], data["price"], _folder, str(data.get("stock", 0)), data.get("stock", 0), dtype)
         )
         pid = cur.lastrowid
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
+    _flow_end()
     pieces = data.get("pieces") or []
     if pieces:
         add_stock_pieces(pid, pieces)
@@ -3528,18 +3730,19 @@ def addprod_step_finish(message, data):
         sbtn("✄ Edit Product", callback_data=f"adm:edit:{pid}", style="success"),
         sbtn("Back to Admin Panel", callback_data="adm:back_edit", style="success"),
     )
-    bot.reply_to(
-        message,
+    _text = (
         f"✪ <b>নতুন প্রোডাক্ট যুক্ত হয়েছে!</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"✿ <b>নাম:</b> {safe_html(data['title'])}\n"
         f"🃜 <b>দাম:</b> <code>${data['price']:.2f} USDT</code>\n"
         f"✙ <b>ধরন:</b> <code>{dtype.upper()}</code>\n"
         f"✙ <b>স্টক:</b> <code>{data.get('stock', 0)}</code> পিস\n"
-        f"✿ <b>ক্যাটাগরি:</b> {safe_html(data['folder'])}",
-        reply_markup=kb,
-        parse_mode="HTML",
+        f"✿ <b>ক্যাটাগরি:</b> {safe_html(_folder) if _folder else 'Direct (Shop)'}"
     )
+    if reply_to is not None:
+        bot.reply_to(reply_to, _text, reply_markup=kb, parse_mode="HTML")
+    else:
+        bot.send_message(chat_id, _text, reply_markup=kb, parse_mode="HTML")
 
 # ---------------- OTHER ADMIN STEP HANDLERS ----------------
 def custom_global_markup_step(message):
@@ -3586,9 +3789,12 @@ def admin_msg_uid_step(message):
     except Exception:
         bot.reply_to(message, "𓏴 Invalid ID.", reply_markup=admin_kb())
 
-def edit_price_step(message, pid):
-    if message.from_user.id != ADMIN_ID:
+def edit_price_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
         return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     try:
         new_p = round(float(message.text.strip()), 2)
         p = get_product(pid)
@@ -3597,26 +3803,36 @@ def edit_price_step(message, pid):
             con.execute("UPDATE products SET price=?, custom_markup=? WHERE id=?", (new_p, round(new_p - api_b, 4), pid))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
+        _flow_end()
         bot.reply_to(message, f"✪ Price updated to <code>${new_p:.2f}</code>!", reply_markup=admin_kb())
     except Exception:
+        _flow_end()
         bot.reply_to(message, "𓏴 Invalid price.", reply_markup=admin_kb())
 
-def edit_stock_step(message, pid):
-    if message.from_user.id != ADMIN_ID:
+def edit_stock_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
         return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     try:
         stk = max(0, int(message.text.strip()))
         with db() as con:
             con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (stk, str(stk), pid))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
+        _flow_end()
         bot.reply_to(message, f"✪ Stock set to <code>{stk}</code>!", reply_markup=admin_kb())
     except Exception:
+        _flow_end()
         bot.reply_to(message, "𓏴 Invalid integer.", reply_markup=admin_kb())
 
-def edit_api_id_step(message, pid):
-    if message.from_user.id != ADMIN_ID:
+def edit_api_id_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
         return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     val = (message.text or "").strip()
     if val.lower() == "none":
         val = None
@@ -3624,11 +3840,15 @@ def edit_api_id_step(message, pid):
         con.execute("UPDATE products SET api_product_id=? WHERE id=?", (val, pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
+    _flow_end()
     bot.reply_to(message, "✪ API Product ID updated!", reply_markup=admin_kb())
 
-def edit_field(message, pid, field):
-    if message.from_user.id != ADMIN_ID:
+def edit_field(message, pid, field, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
         return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     if field == "title":
         val = clean_product_title(message.text)
     else:
@@ -3639,6 +3859,7 @@ def edit_field(message, pid, field):
         con.execute(f"UPDATE products SET {field}=? WHERE id=?", (val, pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
+    _flow_end()
     bot.reply_to(message, "✪ Updated &amp; synced!", reply_markup=admin_kb())
 
 def broadcast_all_step(message):
