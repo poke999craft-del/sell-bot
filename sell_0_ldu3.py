@@ -26,7 +26,7 @@ from telebot.apihelper import ApiTelegramException
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # ---------------- CONFIG ----------------
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAGniM5KO1xRTG_uDYjLwp8BSpSI_jEF5v4")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # set your bot token here or via BOT_TOKEN env var
 ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
 # Supabase Cloud Config (Persistent Database & Auto-Recovery)
@@ -49,7 +49,7 @@ DB_PATH = Path("bot.db")
 
 # Pandora Digital Reseller API Config
 PANDORA_API_BASE = "https://api.pandoradigital.shop"
-DEFAULT_PANDORA_API_KEY = "sk_live_56d409d089b4e9e7_CP5KFz-H5DtQGC9iXpqTViWPy7SHKYSBOOQ17nLYk8E"
+DEFAULT_PANDORA_API_KEY = ""  # set your own Pandora API key here (admin can also set it in-bot)
 
 # USDT TRC20 Official Contract Address
 TRC20_USDT_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
