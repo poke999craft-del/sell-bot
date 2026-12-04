@@ -156,9 +156,9 @@ def deposit_menu_kb(uid, rate):
     """Deposit menu (redesign): ONLY bKash + Nagad buttons."""
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        ibtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash"),
-        ibtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad"),
-        ibtn(t(uid, "btn_back_wallet"), callback_data="my_balance"),
+        sbtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash", style="success"),
+        sbtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad", style="success"),
+        sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
     return kb
 
@@ -1370,8 +1370,8 @@ def language_select_kb():
     # Only two languages (redesign spec): Bangla or English.
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        ibtn("বাংলা", callback_data="setlang:bn"),
-        ibtn("English", callback_data="setlang:en"),
+        sbtn("বাংলা", callback_data="setlang:bn", style="success"),
+        sbtn("English", callback_data="setlang:en", style="success"),
     )
     return kb
 
@@ -1400,8 +1400,8 @@ def check_join(user_id: int) -> bool:
 def force_join_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        ibtn(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL),
-        ibtn(t(user_id, "btn_join_ch2"), url=CHANNEL_2_URL),
+        sbtn(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL, style="success"),
+        sbtn(t(user_id, "btn_join_ch2"), url=CHANNEL_2_URL, style="success"),
         sbtn(t(user_id, "btn_verify"), style="success", callback_data="verify"),
     )
     return kb
@@ -1446,11 +1446,11 @@ def main_menu_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
         sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
-        ibtn(t(user_id, "btn_wallet"), callback_data="my_balance"),
-        ibtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
-        ibtn(t(user_id, "btn_orders"), callback_data="orders"),
+        sbtn(t(user_id, "btn_wallet"), callback_data="my_balance", style="success"),
+        sbtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu", style="success"),
+        sbtn(t(user_id, "btn_orders"), callback_data="orders", style="success"),
     )
-    kb.add(ibtn(t(user_id, "btn_chat"), callback_data="live_chat"))
+    kb.add(sbtn(t(user_id, "btn_chat"), callback_data="live_chat", style="success"))
     return kb
 
 def main_menu_text(user):
@@ -1512,7 +1512,7 @@ def folders_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=2)
     pair = []
     for idx, f_row in enumerate(ordered_folders):
-        btn = ibtn(f"{f_row['name']}", callback_data=f"cat:{f_row['id']}")
+        btn = sbtn(f"{f_row['name']}", callback_data=f"cat:{f_row['id']}", style="success")
         if idx == len(ordered_folders) - 1 and len(pair) == 0:
             kb.row(btn)
         else:
@@ -1527,10 +1527,10 @@ def folders_kb(user_id: int):
         kb.row(make_product_list_button(hp))
 
     kb.row(
-        ibtn(t(user_id, "btn_wallet"), callback_data="my_balance"),
-        ibtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
+        sbtn(t(user_id, "btn_wallet"), callback_data="my_balance", style="success"),
+        sbtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu", style="success"),
     )
-    kb.row(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
+    kb.row(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
     return kb
 
 def products_in_cat_kb(user_id: int, folder_id: int):
@@ -1550,32 +1550,32 @@ def products_in_cat_kb(user_id: int, folder_id: int):
                 continue
             kb.add(make_product_list_button(p))
             count += 1
-    kb.add(ibtn(t(user_id, "btn_back_cats"), callback_data="shop_folders"))
-    kb.add(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
+    kb.add(sbtn(t(user_id, "btn_back_cats"), callback_data="shop_folders", style="success"))
+    kb.add(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
     return kb, cat_name, count
 
 def product_detail_kb(user_id: int, pid, qty=1, stk=1):
     qty = max(1, int(qty))
     kb = types.InlineKeyboardMarkup(row_width=5)
     kb.row(
-        ibtn("-", callback_data=f"qty:{pid}:{max(1, qty - 1)}"),
-        ibtn(f"Qty: {qty}", callback_data=f"qty:{pid}:{qty}"),
-        ibtn("+", callback_data=f"qty:{pid}:{qty + 1}"),
+        sbtn("-", callback_data=f"qty:{pid}:{max(1, qty - 1)}", style="success"),
+        sbtn(f"Qty: {qty}", callback_data=f"qty:{pid}:{qty}", style="success"),
+        sbtn("+", callback_data=f"qty:{pid}:{qty + 1}", style="success"),
     )
     kb.row(
-        ibtn("1x", callback_data=f"qty:{pid}:1"),
-        ibtn("2x", callback_data=f"qty:{pid}:2"),
-        ibtn("3x", callback_data=f"qty:{pid}:3"),
-        ibtn("5x", callback_data=f"qty:{pid}:5"),
-        ibtn("10x", callback_data=f"qty:{pid}:10"),
+        sbtn("1x", callback_data=f"qty:{pid}:1", style="success"),
+        sbtn("2x", callback_data=f"qty:{pid}:2", style="success"),
+        sbtn("3x", callback_data=f"qty:{pid}:3", style="success"),
+        sbtn("5x", callback_data=f"qty:{pid}:5", style="success"),
+        sbtn("10x", callback_data=f"qty:{pid}:10", style="success"),
     )
     if stk > 0:
         kb.row(make_stock_button(t(user_id, "buy_btn", qty=qty), True, callback_data=f"buy_bal:{pid}:{qty}"))
     else:
         kb.row(make_stock_button(t(user_id, "oos_btn"), False, callback_data=f"oos_alert:{pid}"))
 
-    kb.row(ibtn(t(user_id, "ask_admin"), callback_data=f"req_prod:{pid}"))
-    kb.row(ibtn(t(user_id, "btn_back_shop"), callback_data="shop_folders"))
+    kb.row(sbtn(t(user_id, "ask_admin"), callback_data=f"req_prod:{pid}", style="success"))
+    kb.row(sbtn(t(user_id, "btn_back_shop"), callback_data="shop_folders", style="success"))
     return kb
 
 def render_product_page(chat_id, user_id, pid, qty=1, edit_msg_id=None):
@@ -1732,14 +1732,14 @@ def handle_bottom_reply_buttons(message):
     elif act == "support":
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            ibtn(t(uid, "btn_chat"), callback_data="live_chat"),
-            ibtn(f"✮ {SUPPORT}", url=f"https://t.me/{SUPPORT.lstrip('@')}"),
-            ibtn(t(uid, "btn_back_main"), callback_data="main"),
+            sbtn(t(uid, "btn_chat"), callback_data="live_chat", style="success"),
+            sbtn(f"✮ {SUPPORT}", url=f"https://t.me/{SUPPORT.lstrip('@')}", style="success"),
+            sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"),
         )
         bot.send_message(message.chat.id, t(uid, "support_msg"), reply_markup=kb)
     elif act == "about":
         kb = types.InlineKeyboardMarkup()
-        kb.add(ibtn(t(uid, "btn_back_main"), callback_data="main"))
+        kb.add(sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"))
         bot.send_message(message.chat.id, t(uid, "about_msg"), reply_markup=kb)
 
 @bot.callback_query_handler(func=lambda c: c.data == "verify")
@@ -1819,9 +1819,9 @@ def show_wallet_view(chat_id, user, edit_msg_id=None):
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
         sbtn(t(uid, "btn_add_bal"), style="success", callback_data="deposit_menu"),
-        ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
-        ibtn(t(uid, "btn_orders"), callback_data="orders"),
-        ibtn(t(uid, "btn_back_main"), callback_data="main"),
+        sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
+        sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
+        sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"),
     )
     if edit_msg_id:
         try:
@@ -1871,7 +1871,7 @@ def cb_dep_method(call):
         wallet = get_setting("trc20_wallet", "").strip()
         if not wallet:
             kb = types.InlineKeyboardMarkup()
-            kb.add(ibtn(" Back", callback_data="deposit_menu"))
+            kb.add(sbtn(" Back", callback_data="deposit_menu", style="success"))
             return bot.edit_message_text(f"✪ TRC20 Wallet not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
         start_ms = int(time.time() * 1000)
         set_user_session(uid, "dep_trc20_tx", {"wallet": wallet, "start_ms": start_ms})
@@ -1896,7 +1896,7 @@ def cb_dep_method(call):
         b_uid = get_setting("binance_uid", "").strip()
         if not b_uid:
             kb = types.InlineKeyboardMarkup()
-            kb.add(ibtn(" Back", callback_data="deposit_menu"))
+            kb.add(sbtn(" Back", callback_data="deposit_menu", style="success"))
             return bot.edit_message_text(f"✪ Binance UID not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
         start_ms = int(time.time() * 1000)
         set_user_session(uid, "dep_binance_tx", {"uid": b_uid, "start_ms": start_ms})
@@ -1924,10 +1924,10 @@ def cb_dep_method(call):
 
         kb = types.InlineKeyboardMarkup(row_width=4)
         kb.row(
-            ibtn("$1", callback_data=f"dep_qamt:{method}:1"),
-            ibtn("$2", callback_data=f"dep_qamt:{method}:2"),
-            ibtn("$5", callback_data=f"dep_qamt:{method}:5"),
-            ibtn("$10", callback_data=f"dep_qamt:{method}:10"),
+            sbtn("$1", callback_data=f"dep_qamt:{method}:1", style="success"),
+            sbtn("$2", callback_data=f"dep_qamt:{method}:2", style="success"),
+            sbtn("$5", callback_data=f"dep_qamt:{method}:5", style="success"),
+            sbtn("$10", callback_data=f"dep_qamt:{method}:10", style="success"),
         )
         kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
         if is_bn(uid):
@@ -2040,7 +2040,7 @@ def binance_tx_step(message, b_uid, start_ms):
     adm_kb.add(
         sbtn("✄ Enter USDT & Approve", style="success", callback_data=f"adm_dep_edit:{dep_id}"),
         sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
-        ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
+        sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}", style="success"),
     )
     cap = f"🃚 <b>New Binance UID Deposit (#DEP{dep_id})</b>\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\nⓘ Ref: <code>{safe_html(tx_ref or 'Screenshot')}</code>"
     try:
@@ -2146,9 +2146,9 @@ def process_bd_deposit_proof(message, m_title, usdt_amt, bdt_total, rate):
     adm_kb = types.InlineKeyboardMarkup(row_width=2)
     adm_kb.add(
         sbtn(f"✪ Approve (${usdt_amt:.2f} USDT)", style="success", callback_data=f"adm_dep_ok:{dep_id}"),
-        ibtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{dep_id}"),
+        sbtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{dep_id}", style="success"),
         sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
-        ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
+        sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}", style="success"),
     )
     cap = (
         f"🃜 <b>New {m_title} Send Money (#DEP{dep_id})</b>\n"
@@ -2248,8 +2248,8 @@ def cb_buy_bal(call):
     if bal < total_price:
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            ibtn(t(uid, "btn_add_bal"), callback_data="deposit_menu"),
-            ibtn(t(uid, "btn_back"), callback_data=f"prod:{pid}:{qty}"),
+            sbtn(t(uid, "btn_add_bal"), callback_data="deposit_menu", style="success"),
+            sbtn(t(uid, "btn_back"), callback_data=f"prod:{pid}:{qty}", style="success"),
         )
         return bot.edit_message_text(t(uid, "insuff_bal", bal=bal, total=total_price), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
@@ -2284,9 +2284,9 @@ def cb_buy_bal(call):
     if dtype == "manual":
         adm_kb = types.InlineKeyboardMarkup(row_width=1)
         adm_kb.add(
-            ibtn("✪ Deliver / Verify", callback_data=f"adm_ord_man:{oid}"),
+            sbtn("✪ Deliver / Verify", callback_data=f"adm_ord_man:{oid}", style="success"),
             sbtn("𓏴 Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
-            ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{uid}"),
+            sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{uid}", style="success"),
         )
         try:
             bot.send_message(
@@ -2322,8 +2322,8 @@ def cb_buy_bal(call):
                 pass
             u_kb = types.InlineKeyboardMarkup(row_width=1)
             u_kb.add(
-                ibtn(t(uid, "btn_orders"), callback_data="orders"),
-                ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
+                sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
+                sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
             )
             return bot.edit_message_text(
                 t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
@@ -2358,8 +2358,8 @@ def cb_buy_bal(call):
         con.commit()
     u_kb = types.InlineKeyboardMarkup(row_width=1)
     u_kb.add(
-        ibtn(t(uid, "btn_orders"), callback_data="orders"),
-        ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
+        sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
+        sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
     )
     return bot.edit_message_text(
         t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
@@ -2373,7 +2373,7 @@ def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
         kb = types.InlineKeyboardMarkup()
         kb.add(
             sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
-            ibtn(t(user_id, "btn_back_main"), callback_data="main"),
+            sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"),
         )
         msg_txt = t(user_id, "no_orders")
         if edit_msg_id:
@@ -2385,11 +2385,11 @@ def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     for o in user_orders:
-        kb.add(ibtn(
+        kb.add(sbtn(
             f"{o['order_code']} | {clean_product_title(o['product_title'])[:16]} x{o['quantity'] or 1} ({o['status']})",
             callback_data=f"my_ord:{o['id']}"
-        ))
-    kb.add(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
+        , style="success"))
+    kb.add(sbtn(t(user_id, "btn_back_main"), callback_data="main", style="success"))
     text = t(user_id, "orders_history")
     if edit_msg_id:
         try:
@@ -2418,8 +2418,8 @@ def cb_my_ord_detail(call):
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        ibtn(t(uid, "ask_admin"), callback_data=f"msg_ord:{o['id']}"),
-        ibtn(t(uid, "btn_orders"), callback_data="orders"),
+        sbtn(t(uid, "ask_admin"), callback_data=f"msg_ord:{o['id']}", style="success"),
+        sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
     )
     deliv_section = f"\n\n✮ <b>Credentials:</b>\n━━━━━━━━━━━━━━━━━━━━\n{o['delivery_data']}" if o["delivery_data"] else ""
     text = (
@@ -2536,7 +2536,7 @@ def admin_to_user_step(message, target_uid):
     supabase_sync_row_by_pk("live_chat_messages", "id", mid)
 
     user_reply_kb = types.InlineKeyboardMarkup()
-    user_reply_kb.add(ibtn(t(target_uid, "btn_chat"), callback_data="live_chat"))
+    user_reply_kb.add(sbtn(t(target_uid, "btn_chat"), callback_data="live_chat", style="success"))
     try:
         bot.send_message(target_uid, "✮𓏲ּ𝄢 <b>Admin Reply:</b>\n━━━━━━━━━━━━━━━━━━━━")
         bot.copy_message(target_uid, message.chat.id, message.message_id, reply_markup=user_reply_kb)
@@ -2551,7 +2551,7 @@ def cb_about(call):
     bot.answer_callback_query(call.id)
     uid = call.from_user.id
     kb = types.InlineKeyboardMarkup()
-    kb.add(ibtn(t(uid, "btn_back_main"), callback_data="main"))
+    kb.add(sbtn(t(uid, "btn_back_main"), callback_data="main", style="success"))
     try:
         bot.edit_message_text(t(uid, "about_msg"), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
     except Exception:
@@ -2651,7 +2651,7 @@ def cb_admin_order_decision(call):
     if act == "adm_ord_man":
         bot.answer_callback_query(call.id)
         kb = types.InlineKeyboardMarkup(row_width=1)
-        kb.add(ibtn("✙𓏴 Pick from Stock", callback_data=f"adm_ord_pick:{oid}"))
+        kb.add(sbtn("✙𓏴 Pick from Stock", callback_data=f"adm_ord_pick:{oid}", style="success"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
         bot.send_message(call.message.chat.id, f"✪ Send delivery for <code>{o['order_code']}</code> (Gmail / password / link) — or pick a piece from stock:", reply_markup=kb, parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_draft_step, oid)
@@ -2684,10 +2684,10 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn("✙ Add One Piece", style="success", callback_data=f"adm:stock_add1:{pid}"),
-        ibtn("✙ Bulk Add (one line = one piece)", callback_data=f"adm:stock_bulk:{pid}"),
-        ibtn("✿ View Pieces", callback_data=f"adm:stock_list:{pid}"),
-        ibtn("⚝ Set Stock Count (API products)", callback_data=f"adm:estock:{pid}"),
-        ibtn("Back to Product", callback_data=f"adm:edit:{pid}"),
+        sbtn("✙ Bulk Add (one line = one piece)", callback_data=f"adm:stock_bulk:{pid}", style="success"),
+        sbtn("✿ View Pieces", callback_data=f"adm:stock_list:{pid}", style="success"),
+        sbtn("⚝ Set Stock Count (API products)", callback_data=f"adm:estock:{pid}", style="success"),
+        sbtn("Back to Product", callback_data=f"adm:edit:{pid}", style="success"),
     )
     txt = (
         f"✙𓏴 <b>Stock Manager — {safe_html(clean_product_title(p['title']))}</b>\n"
@@ -2776,8 +2776,8 @@ def cb_manual_verify_flow(call):
         kb = types.InlineKeyboardMarkup(row_width=1)
         for r in rows:
             preview = (r["content"] or "")[:32].replace("\n", " ")
-            kb.add(ibtn(f"Piece #{r['id']} — {preview}", callback_data=f"adm_ord_pickitem:{oid}:{r['id']}"))
-        kb.add(ibtn("Back", callback_data=f"adm_ord_man:{oid}"))
+            kb.add(sbtn(f"Piece #{r['id']} — {preview}", callback_data=f"adm_ord_pickitem:{oid}:{r['id']}", style="success"))
+        kb.add(sbtn("Back", callback_data=f"adm_ord_man:{oid}", style="success"))
         bot.edit_message_text(
             f"✙𓏴 <b>Pick a stock piece for <code>{o['order_code']}</code>:</b>",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
@@ -2908,8 +2908,8 @@ def cb_stock_mgr(call):
             if r["sold"]:
                 continue
             preview = (r["content"] or "")[:32].replace("\n", " ")
-            kb.add(ibtn(f"✄ Del #{r['id']} — {preview}", callback_data=f"adm:stock_del:{r['id']}:{pid}"))
-        kb.add(ibtn("Back to Stock Manager", callback_data=f"adm:stock_mgr:{pid}"))
+            kb.add(sbtn(f"✄ Del #{r['id']} — {preview}", callback_data=f"adm:stock_del:{r['id']}:{pid}", style="danger"))
+        kb.add(sbtn("Back to Stock Manager", callback_data=f"adm:stock_mgr:{pid}", style="success"))
         bot.edit_message_text(
             f"✿ <b>Unsold pieces</b> (latest 15, sold ones hidden):",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
@@ -2948,20 +2948,20 @@ def admin_kb():
 
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        ibtn("✪ Dashboard", callback_data="adm:dash"),
-        ibtn(f"⚝ Pending ({pend_ords} Ord / {pend_deps} Dep)", callback_data="adm:pend_queue"),
+        sbtn("✪ Dashboard", callback_data="adm:dash", style="success"),
+        sbtn(f"⚝ Pending ({pend_ords} Ord / {pend_deps} Dep)", callback_data="adm:pend_queue", style="success"),
         sbtn("✙ Add New Product", style="success", callback_data="adm:addprod"),
-        ibtn("✿ Products & Descriptions", callback_data="adm:products"),
-        ibtn(f"🃜 Global Markup (+${g_mk:.2f})", callback_data="adm:markup_menu"),
+        sbtn("✿ Products & Descriptions", callback_data="adm:products", style="success"),
+        sbtn(f"🃜 Global Markup (+${g_mk:.2f})", callback_data="adm:markup_menu", style="success"),
         make_stock_button(f"Out-of-Stock: {oos_lbl}", oos_m != "red", callback_data="adm:toggle_oos"),
-        ibtn("✮ API Sync Now (30s Auto)", callback_data="adm:api_menu"),
-        ibtn("✿ Manage Categories", callback_data="adm:folders_mgr"),
-        ibtn("🃜 Deposit, Crypto & Rate", callback_data="adm:dep_settings"),
-        ibtn("🃜 User Balances & List", callback_data="adm:users:0"),
-        ibtn("✮𓏲ּ𝄢 Live Chats / Msg User", callback_data="adm:live_chats"),
-        ibtn(sb_lbl, callback_data="adm:supabase_menu"),
-        ibtn("✮ Broadcast (All)", callback_data="adm:broadcast_all"),
-        ibtn("✮ Broadcast Product", callback_data="adm:bcast_prod_menu"),
+        sbtn("✮ API Sync Now (30s Auto)", callback_data="adm:api_menu", style="success"),
+        sbtn("✿ Manage Categories", callback_data="adm:folders_mgr", style="success"),
+        sbtn("🃜 Deposit, Crypto & Rate", callback_data="adm:dep_settings", style="success"),
+        sbtn("🃜 User Balances & List", callback_data="adm:users:0", style="success"),
+        sbtn("✮𓏲ּ𝄢 Live Chats / Msg User", callback_data="adm:live_chats", style="success"),
+        sbtn(sb_lbl, callback_data="adm:supabase_menu", style="success"),
+        sbtn("✮ Broadcast (All)", callback_data="adm:broadcast_all", style="success"),
+        sbtn("✮ Broadcast Product", callback_data="adm:bcast_prod_menu", style="success"),
         sbtn("𓏴 Close", style="danger", callback_data="adm:close"),
     )
     return kb
@@ -3001,7 +3001,7 @@ def cb_admin(call):
             f"ⓘ <b>Supabase Cloud:</b> <code>{'Connected ✪' if supabase_is_configured() else 'Not Configured'}</code>"
         )
         kb = types.InlineKeyboardMarkup()
-        kb.add(ibtn("✮ Refresh", callback_data="adm:dash"), ibtn(" Back", callback_data="adm:back_edit"))
+        kb.add(sbtn("✮ Refresh", callback_data="adm:dash", style="success"), sbtn(" Back", callback_data="adm:back_edit", style="success"))
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
         except Exception:
@@ -3012,10 +3012,10 @@ def cb_admin(call):
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
             sbtn("ⓘ Push All Data to Supabase Now", style="success", callback_data="adm:sb_push"),
-            ibtn("✮ Recover All Data from Supabase", callback_data="adm:sb_pull"),
-            ibtn("ⓘ Set Supabase URL", callback_data="adm:set_cfg:supabase_url"),
-            ibtn("✪ Set Supabase Key", callback_data="adm:set_cfg:supabase_key"),
-            ibtn(" Back to Admin", callback_data="adm:back_edit"),
+            sbtn("✮ Recover All Data from Supabase", callback_data="adm:sb_pull", style="success"),
+            sbtn("ⓘ Set Supabase URL", callback_data="adm:set_cfg:supabase_url", style="success"),
+            sbtn("✪ Set Supabase Key", callback_data="adm:set_cfg:supabase_key", style="success"),
+            sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"),
         )
         text = (
             "ⓘ <b>Supabase Cloud Persistence &amp; Recovery</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -3045,18 +3045,18 @@ def cb_admin(call):
         g_mk = get_global_markup()
         kb = types.InlineKeyboardMarkup(row_width=4)
         kb.row(
-            ibtn("-$0.10", callback_data="adm:mk_delta:-0.10"),
-            ibtn("-$0.05", callback_data="adm:mk_delta:-0.05"),
-            ibtn("+$0.05", callback_data="adm:mk_delta:0.05"),
-            ibtn("+$0.10", callback_data="adm:mk_delta:0.10"),
+            sbtn("-$0.10", callback_data="adm:mk_delta:-0.10", style="success"),
+            sbtn("-$0.05", callback_data="adm:mk_delta:-0.05", style="success"),
+            sbtn("+$0.05", callback_data="adm:mk_delta:0.05", style="success"),
+            sbtn("+$0.10", callback_data="adm:mk_delta:0.10", style="success"),
         )
         kb.row(
-            ibtn("Set $0.20", callback_data="adm:mk_set:0.20"),
-            ibtn("Set $0.30", callback_data="adm:mk_set:0.30"),
-            ibtn("Set $0.50", callback_data="adm:mk_set:0.50"),
+            sbtn("Set $0.20", callback_data="adm:mk_set:0.20", style="success"),
+            sbtn("Set $0.30", callback_data="adm:mk_set:0.30", style="success"),
+            sbtn("Set $0.50", callback_data="adm:mk_set:0.50", style="success"),
         )
-        kb.row(ibtn("✪ Enter Custom Markup ($)", callback_data="adm:mk_custom"))
-        kb.row(ibtn(" Back to Admin", callback_data="adm:back_edit"))
+        kb.row(sbtn("✪ Enter Custom Markup ($)", callback_data="adm:mk_custom", style="success"))
+        kb.row(sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text(f"🃜 <b>Global API Markup:</b> <code>+${g_mk:.2f} USDT</code>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("mk_delta:") or action.startswith("mk_set:"):
@@ -3078,8 +3078,8 @@ def cb_admin(call):
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
             sbtn("✮ Sync All Products & Stock Now", style="success", callback_data="adm:api_sync_now"),
-            ibtn("✪ Change Pandora API Key", callback_data="adm:api_setkey"),
-            ibtn(" Back to Admin", callback_data="adm:back_edit"),
+            sbtn("✪ Change Pandora API Key", callback_data="adm:api_setkey", style="success"),
+            sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"),
         )
         bot.edit_message_text(
             f"✮ <b>Pandora Digital API</b>\n🃜 Balance: <code>{safe_html(bal_str)}</code>\n𖣘 Auto-Sync: Every 30s (Auto-adds new products)",
@@ -3089,7 +3089,7 @@ def cb_admin(call):
     elif action == "api_sync_now":
         ok, msg_txt, _ = sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True)
         kb = types.InlineKeyboardMarkup()
-        kb.add(ibtn(" Back", callback_data="adm:api_menu"))
+        kb.add(sbtn(" Back", callback_data="adm:api_menu", style="success"))
         bot.edit_message_text(f"{'✪' if ok else '𓏴'} {safe_html(msg_txt)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "api_setkey":
@@ -3108,15 +3108,15 @@ def cb_admin(call):
         )
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
-            ibtn("🃜 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet"),
-            ibtn("🃚 Set Binance UID", callback_data="adm:set_cfg:binance_uid"),
-            ibtn("✪ Set Binance Key", callback_data="adm:set_cfg:binance_api_key"),
-            ibtn("✪ Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret"),
-            ibtn("🃜 Set bKash Number", callback_data="adm:set_cfg:bkash_number"),
-            ibtn("🃜 Set Nagad Number", callback_data="adm:set_cfg:nagad_number"),
-            ibtn("🃜 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate"),
-            ibtn("✮ Refresh Market Rate", callback_data="adm:dep_settings"),
-            ibtn(" Back to Admin", callback_data="adm:back_edit"),
+            sbtn("🃜 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet", style="success"),
+            sbtn("🃚 Set Binance UID", callback_data="adm:set_cfg:binance_uid", style="success"),
+            sbtn("✪ Set Binance Key", callback_data="adm:set_cfg:binance_api_key", style="success"),
+            sbtn("✪ Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret", style="success"),
+            sbtn("🃜 Set bKash Number", callback_data="adm:set_cfg:bkash_number", style="success"),
+            sbtn("🃜 Set Nagad Number", callback_data="adm:set_cfg:nagad_number", style="success"),
+            sbtn("🃜 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate", style="success"),
+            sbtn("✮ Refresh Market Rate", callback_data="adm:dep_settings", style="success"),
+            sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"),
         )
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
@@ -3130,10 +3130,10 @@ def cb_admin(call):
         p_ords = get_pending_orders()
         kb = types.InlineKeyboardMarkup(row_width=1)
         for d in p_deps[:10]:
-            kb.add(ibtn(f"🃜 #DEP{d['id']} | {d['method_name']} | ${float(d['amount'] or 0):.2f}", callback_data=f"adm:dep_view:{d['id']}"))
+            kb.add(sbtn(f"🃜 #DEP{d['id']} | {d['method_name']} | ${float(d['amount'] or 0):.2f}", callback_data=f"adm:dep_view:{d['id']}", style="success"))
         for o in p_ords[:10]:
-            kb.add(ibtn(f"⚝ {o['order_code']} | {clean_product_title(o['product_title'])[:16]}", callback_data=f"adm:ord_view:{o['id']}"))
-        kb.add(ibtn(" Back to Admin", callback_data="adm:back_edit"))
+            kb.add(sbtn(f"⚝ {o['order_code']} | {clean_product_title(o['product_title'])[:16]}", callback_data=f"adm:ord_view:{o['id']}", style="success"))
+        kb.add(sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text(f"⚝ <b>Pending Queue</b>\n🃜 Deposits: {len(p_deps)} | ✿ Orders: {len(p_ords)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("dep_view:"):
@@ -3145,9 +3145,9 @@ def cb_admin(call):
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
             sbtn(f"✪ Approve (${float(d['amount'] or 0):.2f})", style="success", callback_data=f"adm_dep_ok:{did}"),
-            ibtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{did}"),
+            sbtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{did}", style="success"),
             sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{did}"),
-            ibtn(" Back", callback_data="adm:pend_queue"),
+            sbtn(" Back", callback_data="adm:pend_queue", style="success"),
         )
         txt = f"🃜 <b>#DEP{did}</b> | User: <code>{d['user_id']}</code>\n🃜 ${float(d['amount'] or 0):.2f} (৳{float(d['bdt_amount'] or 0):.2f})\n✄ {safe_html(d['note'])}"
         if d["screenshot_file"]:
@@ -3167,8 +3167,8 @@ def cb_admin(call):
         kb.add(
             sbtn("✪ Deliver / Verify", style="success", callback_data=f"adm_ord_man:{oid}"),
             sbtn("𓏴 Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
-            ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{o['user_id']}"),
-            ibtn(" Back", callback_data="adm:pend_queue"),
+            sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{o['user_id']}", style="success"),
+            sbtn(" Back", callback_data="adm:pend_queue", style="success"),
         )
         bot.edit_message_text(f"⚝ {o['order_code']} | User {o['user_id']}\n✿ {safe_html(o['product_title'])} x{o['quantity']}", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
@@ -3182,7 +3182,7 @@ def cb_admin(call):
             stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
             tag = "Manual" if dtype == "manual" else f"Stock: {stk}"
             kb.add(make_stock_button(f"{clean_product_title(p['title'])[:24]} | ${pr_val:.2f} | {tag}", dtype == "manual" or stk > 0, callback_data=f"adm:edit:{p['id']}"))
-        kb.add(ibtn("Back to Admin", callback_data="adm:back_edit"))
+        kb.add(sbtn("Back to Admin", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✿ <b>Products &amp; Descriptions Manager</b>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     # Guided Step-by-Step New Product Wizard
@@ -3204,22 +3204,22 @@ def cb_admin(call):
         is_home = bool(p["is_home"] == 1)
         dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.row(ibtn("✿ Move Inside Folder" if is_home else "✿ Put on Home", callback_data=f"adm:toggle_home:{pid}"))
+        kb.row(sbtn("✿ Move Inside Folder" if is_home else "✿ Put on Home", callback_data=f"adm:toggle_home:{pid}", style="success"))
         kb.row(make_stock_button("✮ Broadcast Product + [BUY NOW]", stk > 0, callback_data=f"adm:bcast_prod:{pid}"))
         kb.add(
-            ibtn("🃜 Edit Price", callback_data=f"adm:eprice:{pid}"),
-            ibtn("✮ Reset Global Markup", callback_data=f"adm:reset_mk:{pid}"),
-            ibtn("✄ Edit Title", callback_data=f"adm:etitle:{pid}"),
-            ibtn("✄ Edit বিবরণ (Desc)", callback_data=f"adm:einfo:{pid}"),
-            ibtn("✿ Change Folder", callback_data=f"adm:efolder:{pid}"),
-            ibtn("✙𓏴 Stock Manager", callback_data=f"adm:stock_mgr:{pid}"),
-            ibtn("ⓘ Edit API ID", callback_data=f"adm:eapi:{pid}"),
-            ibtn("- $0.10", callback_data=f"adm:qprice:{pid}:-0.10"),
-            ibtn("+ $0.10", callback_data=f"adm:qprice:{pid}:0.10"),
+            sbtn("🃜 Edit Price", callback_data=f"adm:eprice:{pid}", style="success"),
+            sbtn("✮ Reset Global Markup", callback_data=f"adm:reset_mk:{pid}", style="success"),
+            sbtn("✄ Edit Title", callback_data=f"adm:etitle:{pid}", style="success"),
+            sbtn("✄ Edit বিবরণ (Desc)", callback_data=f"adm:einfo:{pid}", style="success"),
+            sbtn("✿ Change Folder", callback_data=f"adm:efolder:{pid}", style="success"),
+            sbtn("✙𓏴 Stock Manager", callback_data=f"adm:stock_mgr:{pid}", style="success"),
+            sbtn("ⓘ Edit API ID", callback_data=f"adm:eapi:{pid}", style="success"),
+            sbtn("- $0.10", callback_data=f"adm:qprice:{pid}:-0.10", style="success"),
+            sbtn("+ $0.10", callback_data=f"adm:qprice:{pid}:0.10", style="success"),
             sbtn("✄ Delete", style="danger", callback_data=f"adm:del:{pid}"),
-            ibtn("Back", callback_data="adm:products"),
+            sbtn("Back", callback_data="adm:products", style="success"),
         )
-        kb.add(ibtn(f"Type: {dtype.upper()} — Tap to Switch", callback_data=f"adm:toggle_type:{pid}"))
+        kb.add(sbtn(f"Type: {dtype.upper()} — Tap to Switch", callback_data=f"adm:toggle_type:{pid}", style="success"))
         bot.edit_message_text(
             f"✿ <b>{safe_html(clean_product_title(p['title']))}</b>\n"
             f"🃜 Price: <code>${pr_val:.2f}</code> | ✙ Stock: <code>{stk}</code> | Type: <code>{dtype.upper()}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
@@ -3306,8 +3306,8 @@ def cb_admin(call):
         pid = int(action.split(":")[1])
         kb = types.InlineKeyboardMarkup(row_width=2)
         for f in get_active_folders()[:24]:
-            kb.add(ibtn(f["name"], callback_data=f"adm:setfolder:{pid}:{f['id']}"))
-        kb.row(ibtn(" Back", callback_data=f"adm:edit:{pid}"))
+            kb.add(sbtn(f["name"], callback_data=f"adm:setfolder:{pid}:{f['id']}", style="success"))
+        kb.row(sbtn(" Back", callback_data=f"adm:edit:{pid}", style="success"))
         bot.edit_message_text("✿ Select folder:", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action.startswith("setfolder:"):
@@ -3331,10 +3331,10 @@ def cb_admin(call):
 
     elif action == "folders_mgr":
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.row(ibtn("✙ Add New Folder", callback_data="adm:folder_add"))
+        kb.row(sbtn("✙ Add New Folder", callback_data="adm:folder_add", style="success"))
         for f in get_active_folders()[:24]:
-            kb.add(ibtn(f"✄ {f['name']}", callback_data=f"adm:folder_del:{f['id']}"))
-        kb.row(ibtn(" Back", callback_data="adm:back_edit"))
+            kb.add(sbtn(f"✄ {f['name']}", callback_data=f"adm:folder_del:{f['id']}", style="danger"))
+        kb.row(sbtn(" Back", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✿ <b>Manage Categories</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "folder_add":
@@ -3360,26 +3360,26 @@ def cb_admin(call):
         for idx, u in enumerate(users_list, offset + 1):
             lines.append(f"<b>{idx}.</b> {safe_html(u['first_name'])} (<code>{u['user_id']}</code>) | ✮ {u['lang'] or 'N/A'} | 🃜 ${float(u['balance'] or 0):.2f}")
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.add(ibtn("🃜 Edit User Balance", callback_data="adm:user_bal"))
+        kb.add(sbtn("🃜 Edit User Balance", callback_data="adm:user_bal", style="success"))
         nav = []
         if page > 0:
-            nav.append(ibtn(" Prev", callback_data=f"adm:users:{page-1}"))
+            nav.append(sbtn(" Prev", callback_data=f"adm:users:{page-1}", style="success"))
         if offset + per_page < user_count():
-            nav.append(ibtn("Next ", callback_data=f"adm:users:{page+1}"))
+            nav.append(sbtn("Next ", callback_data=f"adm:users:{page+1}", style="success"))
         if nav:
             kb.add(*nav)
-        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
+        kb.add(sbtn(" Back", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("\n".join(lines), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "live_chats":
         with db() as con:
             recent = con.execute("SELECT user_id, message_text FROM live_chat_messages GROUP BY user_id ORDER BY id DESC LIMIT 12").fetchall()
         kb = types.InlineKeyboardMarkup(row_width=1)
-        kb.add(ibtn("✮𓏲ּ𝄢 Message User by ID", callback_data="adm:msg_prompt"))
+        kb.add(sbtn("✮𓏲ּ𝄢 Message User by ID", callback_data="adm:msg_prompt", style="success"))
         for r in recent:
             u = get_user_info(r["user_id"])
-            kb.add(ibtn(f"✮𓏲ּ𝄢 {u['first_name'] if u else r['user_id']}: {str(r['message_text'])[:18]}", callback_data=f"adm_msg_u:{r['user_id']}"))
-        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
+            kb.add(sbtn(f"✮𓏲ּ𝄢 {u['first_name'] if u else r['user_id']}: {str(r['message_text'])[:18]}", callback_data=f"adm_msg_u:{r['user_id']}", style="success"))
+        kb.add(sbtn(" Back", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✮𓏲ּ𝄢 <b>Live Chat Conversations</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "msg_prompt":
@@ -3395,7 +3395,7 @@ def cb_admin(call):
         for p in all_products(include_inactive=False)[:30]:
             stk = int(p["stock_int"]) if p["stock_int"] is not None else 1
             kb.add(make_stock_button(f"✮ {clean_product_title(p['title'])} (${float(p['price'] or 0):.2f})", stk > 0, callback_data=f"adm:bcast_prod:{p['id']}"))
-        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
+        kb.add(sbtn(" Back", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✮ Select Product to Broadcast:", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action.startswith("bcast_prod:"):
@@ -3464,7 +3464,7 @@ def addprod_step_desc(message, data):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn("✮ AUTO — Instant Delivery From Stock", style="success", callback_data="adm:addtype:auto"),
-        sbtn("✮𓏲ּ𝄢 MANUAL — Admin Delivers After Order", callback_data="adm:addtype:manual"),
+        sbtn("✮𓏲ּ𝄢 MANUAL — Admin Delivers After Order", style="success", callback_data="adm:addtype:manual"),
     )
     set_user_session(ADMIN_ID, "addprod_type", data)
     bot.reply_to(
@@ -3524,9 +3524,9 @@ def addprod_step_finish(message, data):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn("✙ Add Stock", style="success", callback_data=f"adm:stock_mgr:{pid}"),
-        ibtn("✿ Put Directly on Shop Home", callback_data=f"adm:toggle_home:{pid}"),
-        ibtn("✄ Edit Product", callback_data=f"adm:edit:{pid}"),
-        ibtn("Back to Admin Panel", callback_data="adm:back_edit"),
+        sbtn("✿ Put Directly on Shop Home", callback_data=f"adm:toggle_home:{pid}", style="success"),
+        sbtn("✄ Edit Product", callback_data=f"adm:edit:{pid}", style="success"),
+        sbtn("Back to Admin Panel", callback_data="adm:back_edit", style="success"),
     )
     bot.reply_to(
         message,
