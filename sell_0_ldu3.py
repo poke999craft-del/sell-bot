@@ -27,7 +27,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 # ---------------- CONFIG ----------------
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAGniM5KO1xRTG_uDYjLwp8BSpSI_jEF5v4")
-ADMIN_ID = int(os.getenv("ADMIN_ID", "7785049939"))
+ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
 # Supabase Cloud Config (Persistent Database & Auto-Recovery)
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
