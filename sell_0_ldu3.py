@@ -26,7 +26,7 @@ from telebot.apihelper import ApiTelegramException
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # ---------------- CONFIG ----------------
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAFJGIVtVvEVxH1GzMcJJ5bQ_jfZO91jLww")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")  # set your bot token here or via BOT_TOKEN env var
 ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
 # Supabase Cloud Config (Persistent Database & Auto-Recovery)
@@ -44,7 +44,7 @@ CHANNEL_2_ID = "@DARK67HACK"
 STOCK_CHANNEL_ID = "@DARK67HACK"
 PURCHASE_CHANNEL_ID = "@DARK67HACK"
 
-SUPPORT = "@OWNER_MMT"
+SUPPORT = "@COBRA_VC_LIVE"
 DB_PATH = Path("bot.db")
 
 # Pandora Digital Reseller API Config
@@ -68,558 +68,241 @@ _RATE_CACHE = {"rate": 122.0, "ts": 0.0, "source": "Market Default", "updated_at
 # ============================================================
 #  6-LANGUAGE TRANSLATION SYSTEM (BN, EN, HI, MS, AR, UR)
 # ============================================================
+# Only Bangla + English (redesign spec): /start asks one of these two.
 SUPPORTED_LANGS = {
-    "bn": "🇧🇩 বাংলা",
-    "en": "🇬🇧 English",
-    "hi": "🇮🇳 हिन्दी",
-    "ms": "🇲🇾 Bahasa Melayu",
-    "ar": "🇸🇦 العربية",
-    "ur": "🇵🇰 اردو (Pakistan)",
+    "bn": "বাংলা",
+    "en": "English",
 }
+
+
+# ---------------------------------------------------------------------------
+# REDESIGN HELPERS (spec 2026-12-04): language, fancy text, working icon.
+# ---------------------------------------------------------------------------
+_BOLD_SERIF_UPPER = {
+    "A": "𝐀", "B": "𝐁", "C": "𝐂", "D": "𝐃", "E": "𝐄", "F": "𝐅", "G": "𝐆",
+    "H": "𝐇", "I": "𝐈", "J": "𝐉", "K": "𝐊", "L": "𝐋", "M": "𝐌", "N": "𝐍",
+    "O": "𝐎", "P": "𝐏", "Q": "𝐐", "R": "𝐑", "S": "𝐒", "T": "𝐓", "U": "𝐔",
+    "V": "𝐕", "W": "𝐖", "X": "𝐗", "Y": "𝐘", "Z": "𝐙",
+}
+_BOLD_SERIF_LOWER = {
+    "a": "𝐚", "b": "𝐛", "c": "𝐜", "d": "𝐝", "e": "𝐞", "f": "𝐟", "g": "𝐠",
+    "h": "𝐡", "i": "𝐢", "j": "𝐣", "k": "𝐤", "l": "𝐥", "m": "𝐦", "n": "𝐧",
+    "o": "𝐨", "p": "𝐩", "q": "𝐪", "r": "𝐫", "s": "𝐬", "t": "𝐭", "u": "𝐮",
+    "v": "𝐯", "w": "𝐰", "x": "𝐱", "y": "𝐲", "z": "𝐳",
+}
+_BOLD_SERIF_DIGIT = {
+    "0": "𝟎", "1": "𝟏", "2": "𝟐", "3": "𝟑", "4": "𝟒",
+    "5": "𝟓", "6": "𝟔", "7": "𝟕", "8": "𝟖", "9": "𝟗",
+}
+
+
+def fancy(text: str) -> str:
+    """English text in the bold serif display font of the redesign spec."""
+    out = []
+    for ch in str(text or ""):
+        if ch in _BOLD_SERIF_UPPER:
+            out.append(_BOLD_SERIF_UPPER[ch])
+        elif ch in _BOLD_SERIF_LOWER:
+            out.append(_BOLD_SERIF_LOWER[ch])
+        elif ch in _BOLD_SERIF_DIGIT:
+            out.append(_BOLD_SERIF_DIGIT[ch])
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _with_work_icon(text: str) -> str:
+    """Append the working icon (spec) to a button label, keeping it short."""
+    txt = str(text or "").strip()
+    if txt.endswith("⬩➤"):
+        return txt
+    if len((txt + " ⬩➤").encode("utf-8")) > 60:
+        cut = txt.encode("utf-8")[:57]
+        txt = cut.decode("utf-8", errors="ignore").rstrip()
+    return txt + " ⬩➤"
+
+
+def ibtn(text, **kwargs):
+    """Inline button with the working icon (used in place of InlineKeyboardButton)."""
+    return types.InlineKeyboardButton(text=_with_work_icon(text), **kwargs)
+
+
+def sbtn(text, **kwargs):
+    """Styled inline button with the working icon (used in place of StyledInlineButton)."""
+    return StyledInlineButton(text=_with_work_icon(text), **kwargs)
+
+
+def kbtn(text, **kwargs):
+    """Reply-keyboard button with the working icon (used in place of KeyboardButton)."""
+    return types.KeyboardButton(text=_with_work_icon(text), **kwargs)
+
+
+def is_bn(user_id: int) -> bool:
+    return (get_user_lang(user_id) or "en") == "bn"
+
+
+def product_in_stock(p) -> bool:
+    """Manual products are always buyable (no stock); auto ones need stock."""
+    dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+    if dtype == "manual":
+        return True
+    if p["api_product_id"]:
+        stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
+        return stk > 0
+    return count_unsold_stock(p["id"]) > 0
+
+
+def deposit_menu_kb(uid, rate):
+    """Deposit menu (redesign): ONLY bKash + Nagad buttons."""
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        ibtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash"),
+        ibtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad"),
+        ibtn(t(uid, "btn_back_wallet"), callback_data="my_balance"),
+    )
+    return kb
 
 TR = {
     "bn": {
-        "btn_shop": "🛒 শপ",
-        "btn_orders": "📦 আমার অর্ডার",
-        "btn_wallet": "💰 ওয়ালেট",
-        "btn_chat": "💬 লাইভ চ্যাট",
-        "btn_support": "🎫 সাপোর্ট",
-        "btn_about": "ℹ️ সম্পর্কে",
-        "btn_lang": "🌐 ভাষা",
-        "btn_add_bal": "💳 ব্যালেন্স যোগ করুন",
-        "btn_back_main": "⬅️ মেইন মেনু",
-        "btn_back_wallet": "⬅️ ওয়ালেটে ফিরুন",
-        "btn_back_shop": "⬅️ শপে ফিরুন",
-        "btn_back_cats": "📁 ক্যাটাগরিতে ফিরুন",
-        "btn_cancel": "❌ বাতিল",
-        "btn_verify": "✅ মেম্বারশিপ ভেরিফাই করুন",
-        "btn_join_ch1": "📢 জয়েন করুন (@DARK67HACK)",
-        "btn_join_ch2": "🔔 জয়েন করুন (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>অ্যাক্সেস সীমাবদ্ধ — দুইটি চ্যানেলে জয়েন করুন</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "বটটি ব্যবহার করতে অবশ্যই নিচের <b>দুইটি চ্যানেলেই</b> জয়েন থাকতে হবে:\n\n"
-            "1️⃣ <b>@DARK67HACK</b> (স্টক ও অফার)\n"
-            "2️⃣ <b>@DARK67HACK</b> (লাইভ পার্চেস আপডেট)\n\n"
-            "দুইটি চ্যানেলে জয়েন করার পর নিচে <b>✅ মেম্বারশিপ ভেরিফাই করুন</b> বাটনে ক্লিক করুন 👇"
-        ),
-        "verify_fail": "❌ আপনি এখনো @DARK67HACK এবং @DARK67HACK দুইটি চ্যানেলে জয়েন করেননি!",
-        "verified_ok": "✅ <b>ভেরিফিকেশন সম্পন্ন হয়েছে!</b>",
-        "main_menu": (
-            "👋 <b>স্বাগতম, {name}!</b>\n"
-            "🌐 <b>{total_u:,} মোট ব্যবহারকারী</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>NEXORA AI ও ডিজিটাল স্টোর</b> — ইনস্ট্যান্ট অটো ডেলিভারি\n\n"
-            "🆔 <b>আপনার আইডি:</b> <code>{uid}</code>\n"
-            "💰 <b>ওয়ালেট ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\n"
-            "👇 <b>নিচ থেকে একটি অপশন বেছে নিন:</b>"
-        ),
-        "shop_header": (
-            "🛒 <b>সকল ক্যাটাগরি ও লাইভ স্টক</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "💡 <i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\n\n"
-            "যেকোনো ক্যাটাগরিতে ক্লিক করে অর্ডার করুন 👇"
-        ),
-        "cat_header": (
-            "📁 <b>ক্যাটাগরি: {cat}</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📦 <i>মোট প্রোডাক্ট: {count}</i>\n\n"
-            "যেকোনো প্রোডাক্টে ক্লিক করে কিনুন 👇"
-        ),
+        "btn_shop": "✿ Shop",
+        "btn_orders": "⚝ My Orders",
+        "btn_wallet": "🃜 Wallet",
+        "btn_chat": "✮𓏲ּ𝄢 Live Chat",
+        "btn_support": "❆ Support",
+        "btn_about": "ⓘ About",
+        "btn_lang": "Language",
+        "btn_add_bal": "✙ Add Balance",
+        "btn_back_main": "Back to Main Menu",
+        "btn_back_wallet": "Back to Wallet",
+        "btn_back_shop": "Back to Shop",
+        "btn_back_cats": "Back to Categories",
+        "btn_cancel": "𓏴 Cancel",
+        "btn_back": "Back",
+        "error_buy": "✪ কেনা যায়নি — আবার চেষ্টা করুন।",
+        "processing": "𖣘 প্রসেস হচ্ছে...",
+        "btn_verify": "✪ Verify Membership",
+        "btn_join_ch1": "✪ Join @DARK67HACK",
+        "btn_join_ch2": "✪ Join @DARK67HACK",
+        "force_join": "✪ <b>অ্যাক্সেস সীমাবদ্ধ — দুইটি চ্যানেলে জয়েন করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবটটি ব্যবহার করতে অবশ্যই নিচের <b>দুইটি চ্যানেলেই</b> জয়েন থাকতে হবে:\n\n1. <b>@DARK67HACK</b> (স্টক ও অফার)\n2. <b>@DARK67HACK</b> (লাইভ পার্চেস আপডেট)\n\nদুইটি চ্যানেলে জয়েন করার পর নিচে <b>Verify Membership</b> বাটনে ক্লিক করুন",
+        "verify_fail": "আপনি এখনো @DARK67HACK এবং @DARK67HACK দুইটি চ্যানেলে জয়েন করেননি!",
+        "verified_ok": "✪ <b>ভেরিফিকেশন সম্পন্ন হয়েছে!</b>",
+        "main_menu": "স্বাগতম, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>NEXORA AI ও ডিজিটাল স্টোর</b> — ইনস্ট্যান্ট অটো ডেলিভারি\n\n<b>আপনার আইডি:</b> <code>{uid}</code>\n<b>মোট ব্যবহারকারী:</b> <code>{total_u:,}</code>\n<b>ওয়ালেট ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\nনিচ থেকে একটি অপশন বেছে নিন:",
+        "shop_header": "✿ <b>সকল ক্যাটাগরি ও লাইভ স্টক</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\n\nযেকোনো ক্যাটাগরিতে ক্লিক করে অর্ডার করুন",
+        "cat_header": "✿ <b>ক্যাটাগরি: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>মোট প্রোডাক্ট: {count}</i>\n\nযেকোনো প্রোডাক্টে ক্লিক করে কিনুন",
         "stock_in": "স্টকে আছে ({stk})",
         "stock_out": "স্টক শেষ (0)",
+        "stock_manual": "ম্যানুয়াল — অর্ডারের পর অ্যাডমিন ডেলিভারি দিবে",
         "unit_price": "প্রতিটির দাম",
         "qty_lbl": "পরিমাণ",
         "total_price": "মোট দাম",
         "your_bal": "আপনার ব্যালেন্স",
-        "buy_tip": "💡 <i>ওয়ালেট ব্যালেন্স দিয়ে কিনতে নিচের সবুজ Buy Now বাটনে ক্লিক করুন:</i>",
-        "buy_btn": "🛒 এখনই কিনুন (ওয়ালেট • x{qty})",
-        "oos_btn": "স্টক শেষ (@DARK67HACK দেখুন)",
+        "buy_tip": "<i>ওয়ালেট ব্যালেন্স দিয়ে কিনতে নিচের Buy Now বাটনে ক্লিক করুন:</i>",
+        "buy_btn": "✮ Buy Now (Wallet • x{qty})",
+        "oos_btn": "স্টক শেষ",
         "oos_alert": "এই প্রোডাক্টটির স্টক বর্তমানে শেষ! নতুন স্টক আসলে @DARK67HACK চ্যানেলে জানানো হবে।",
-        "ask_admin": "💬 এডমিনকে জিজ্ঞাসা করুন (লাইভ চ্যাট)",
-        "wallet_view": (
-            "💰 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>নাম:</b> {name}\n"
-            "🆔 <b>আইডি:</b> <code>{uid}</code>\n"
-            "💵 <b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>TRC20 / Binance অটো-ভেরিফাই অথবা বিকাশ/নগদ সেন্ড মানির মাধ্যমে ব্যালেন্স যোগ করুন!</i>"
-        ),
-        "dep_menu": (
-            "💳 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
-            "📊 <i>সোর্স: {src}</i>\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> অটোমেটিক ভেরিফাই সিস্টেম\n"
-            "🔹 <b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\n"
-            f"⚠️ ডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\n"
-            "👇 <b>পেমেন্ট মেথড সিলেক্ট করুন:</b>"
-        ),
-        "insuff_bal": (
-            "❌ <b>পর্যাপ্ত ব্যালেন্স নেই</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💵 <b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n"
-            "💰 <b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\n"
-            "👉 প্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:"
-        ),
-        "no_orders": "📦 <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
-        "orders_history": "📦 <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন 👇",
-        "live_chat_on": (
-            "💬 <b>এডমিনের সাথে লাইভ চ্যাট চালু হয়েছে!</b>\n"
-            "📌 <b>বিষয়:</b> <i>{ctx}</i>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "✍️ আপনার মেসেজ বা স্ক্রিনশট এখানে পাঠান, সরাসরি এডমিনের কাছে যাবে।"
-        ),
-        "live_chat_end_btn": "🔚 লাইভ চ্যাট শেষ করুন",
-        "live_chat_ended": "🔚 <b>লাইভ চ্যাট শেষ হয়েছে।</b>",
-        "live_chat_sent": "✅ <i>এডমিনের কাছে পাঠানো হয়েছে! (আরো লিখতে পারেন বা শেষ করতে /cancel দিন)</i>",
-        "lang_saved": "✅ <b>ভাষা বাংলায় সেট করা হয়েছে!</b>",
-        "support_msg": f"🎫 <b>সাপোর্ট সেন্টার</b>\n━━━━━━━━━━━━━━━━━━━━\n\nযেকোনো সমস্যায় লাইভ চ্যাট করুন অথবা {SUPPORT} এর সাথে যোগাযোগ করুন:",
-        "about_msg": (
-            "ℹ️ <b>NEXORA AI স্টোর সম্পর্কে</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "⚡ ইনস্ট্যান্ট অটোমেটেড API ডেলিভারি\n"
-            "📢 লাইভ স্টক এলার্ট: @DARK67HACK\n"
-            "🎉 লাইভ পার্চেস: @DARK67HACK\n"
-            f"🎫 সাপোর্ট: {SUPPORT}"
-        ),
+        "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
+        "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad Send Money-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
+        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
+        "insuff_bal": "<b>পর্যাপ্ত ব্যালেন্স নেই</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n<b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\nপ্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:",
+        "no_orders": "⚝ <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
+        "orders_history": "⚝ <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন",
+        "live_chat_on": "✮𓏲ּ𝄢 <b>এডমিনের সাথে লাইভ চ্যাট চালু হয়েছে!</b>\n<b>বিষয়:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনার মেসেজ বা স্ক্রিনশট এখানে পাঠান, সরাসরি এডমিনের কাছে যাবে।",
+        "live_chat_end_btn": "𓏴 End Live Chat",
+        "live_chat_ended": "𓏴 <b>লাইভ চ্যাট শেষ হয়েছে।</b>",
+        "live_chat_sent": "<i>এডমিনের কাছে পাঠানো হয়েছে! (আরো লিখতে পারেন বা শেষ করতে /cancel দিন)</i>",
+        "lang_saved": "✪ <b>ভাষা বাংলায় সেট করা হয়েছে!</b>",
+        "support_msg": f"❆ <b>সাপোর্ট সেন্টার</b>\n━━━━━━━━━━━━━━━━━━━━\n\nযেকোনো সমস্যায় লাইভ চ্যাট করুন অথবা {SUPPORT} এর সাথে যোগাযোগ করুন:",
+        "about_msg": f"ⓘ <b>NEXORA AI স্টোর সম্পর্কে</b>\n━━━━━━━━━━━━━━━━━━━━\n\nইনস্ট্যান্ট অটোমেটেড ডেলিভারি\nলাইভ স্টক এলার্ট: @DARK67HACK\nলাইভ পার্চেস: @DARK67HACK\nসাপোর্ট: {SUPPORT}",
+        "manual_wait": "𖣘 <b>অর্ডারটি পেন্ডিং আছে</b>\n━━━━━━━━━━━━━━━━━━━━\n\nএকটু অপেক্ষা করুন, আমাদের অ্যাডমিন দেখে অ্যাক্টিভ করে দিবে।\n\n<b>অর্ডার আইডি:</b> <code>{code}</code>",
+        "order_delivered": "✮ <b>অর্ডার ডেলিভারি সম্পন্ন!</b>\n<b>অর্ডার আইডি:</b> <code>{code}</code>\n<b>প্রোডাক্ট:</b> {title} (x{qty})\n━━━━━━━━━━━━━━━━━━━━\n<b>ডেলিভারি:</b>\n{deliv}",
+        "deposit_submitted": f"🃜 <b>ডিপোজিট জমা দেওয়া হয়েছে! (#{{dep_id}})</b>\n<b>USDT:</b> <code>${{amt:.2f}}</code> | <code>৳{{bdt:.2f}}</code>\nঅ্যাডমিন শীঘ্রই অনুমোদন করবেন। কোনো সমস্যা হলে: {SUPPORT}",
+        "deposit_approved": f"🃜 <b>ডিপোজিট অনুমোদিত হয়েছে! (#{{dep_id}})</b>\n<b>যোগ হয়েছে:</b> <code>+${{amt:.2f}} USDT</code>\n<b>ব্যালেন্স:</b> <code>${{bal:.2f}} USDT</code>",
+        "deposit_rejected": f"𓏴 ডিপোজিট #{{dep_id}} প্রত্যাখ্যান করা হয়েছে। যোগাযোগ করুন: {SUPPORT}",
+        "lang_pick": "ⓘ <b>ভাষা নির্বাচন করুন / Select Your Language</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবাংলা — বাংলা ভাষায় বটটি ব্যবহার করুন\nEnglish — Use the bot in English",
     },
     "en": {
-        "btn_shop": "🛒 Shop",
-        "btn_orders": "📦 My Orders",
-        "btn_wallet": "💰 Wallet",
-        "btn_chat": "💬 Live Chat",
-        "btn_support": "🎫 Support",
-        "btn_about": "ℹ️ About",
-        "btn_lang": "🌐 Language",
-        "btn_add_bal": "💳 Add Balance / Deposit",
-        "btn_back_main": "⬅️ Main Menu",
-        "btn_back_wallet": "⬅️ Back to Wallet",
-        "btn_back_shop": "⬅️ Back to Shop",
-        "btn_back_cats": "📁 Back to Categories",
-        "btn_cancel": "❌ Cancel",
-        "btn_verify": "✅ Verify Membership",
-        "btn_join_ch1": "📢 Join Stock & AI (@DARK67HACK)",
-        "btn_join_ch2": "🔔 Join Updates (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>Access Restricted — Join Both Channels</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "To use this bot, you MUST join <b>both channels</b> below:\n\n"
-            "1️⃣ <b>@DARK67HACK</b> (Stock &amp; Offers)\n"
-            "2️⃣ <b>@DARK67HACK</b> (Live Purchase Updates)\n\n"
-            "After joining both, click <b>✅ Verify Membership</b> below 👇"
-        ),
-        "verify_fail": "❌ You haven't joined both @DARK67HACK and @DARK67HACK yet!",
-        "verified_ok": "✅ <b>Verified Successfully!</b>",
-        "main_menu": (
-            "👋 <b>Welcome, {name}!</b>\n"
-            "🌐 <b>{total_u:,} total users</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>NEXORA AI &amp; Digital Store</b> — Instant Auto Delivery\n\n"
-            "🆔 <b>Your ID:</b> <code>{uid}</code>\n"
-            "💰 <b>Wallet Balance:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>Daily Market Rate:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>Green Button = In Stock | Red Button = Out of Stock</i>\n"
-            "👇 <b>Choose an option below:</b>"
-        ),
-        "shop_header": (
-            "🛒 <b>Available Categories &amp; Live Stock</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "💡 <i>Green Button = In Stock | Red Button = Out of Stock</i>\n\n"
-            "Tap any category to order 👇"
-        ),
-        "cat_header": (
-            "📁 <b>Category: {cat}</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📦 <i>Offers: {count}</i>\n\n"
-            "Tap any product to buy 👇"
-        ),
-        "stock_in": "In Stock ({stk})",
-        "stock_out": "Out of Stock (0)",
-        "unit_price": "Unit Price",
-        "qty_lbl": "Quantity",
-        "total_price": "Total Price",
-        "your_bal": "Your Balance",
-        "buy_tip": "💡 <i>Click the green Buy Now button below to purchase with your Wallet Balance:</i>",
-        "buy_btn": "🛒 Buy Now (Wallet • x{qty})",
-        "oos_btn": "Out of Stock (Check @DARK67HACK)",
-        "oos_alert": "This product is currently out of stock! Restocks are announced in @DARK67HACK.",
-        "ask_admin": "💬 Ask Admin (Live Chat)",
-        "wallet_view": (
-            "💰 <b>Your Shop Wallet &amp; Balance</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>Name:</b> {name}\n"
-            "🆔 <b>User ID:</b> <code>{uid}</code>\n"
-            "💵 <b>Available Balance:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>Total Orders:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>Daily Market Rate:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>Top up via TRC20 / Binance Auto-Verify or bKash/Nagad Send Money!</i>"
-        ),
-        "dep_menu": (
-            "💳 <b>Deposit Funds to Wallet</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>Today's Market USDT Price:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
-            "📊 <i>Source: {src}</i>\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> Auto-Verified System\n"
-            "🔹 <b>bKash / Nagad:</b> Must use <b>Send Money</b>\n"
-            f"⚠️ For any bKash/Nagad deposit issue, contact {SUPPORT} immediately.\n\n"
-            "👇 <b>Select a payment method:</b>"
-        ),
-        "insuff_bal": (
-            "❌ <b>Insufficient Wallet Balance</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💵 <b>Order Total:</b> <code>${total:.2f} USDT</code>\n"
-            "💰 <b>Your Balance:</b> <code>${bal:.2f} USDT</code>\n\n"
-            "👉 Please deposit funds into your wallet first:"
-        ),
-        "no_orders": "📦 <b>My Orders</b>\n━━━━━━━━━━━━━━━━━━━━\n\nYou haven't placed any orders yet.",
-        "orders_history": "📦 <b>My Orders History</b>\n━━━━━━━━━━━━━━━━━━━━\nTap an order below to view credentials 👇",
-        "live_chat_on": (
-            "💬 <b>Live Chat Connected with Admin!</b>\n"
-            "📌 <b>Topic:</b> <i>{ctx}</i>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "✍️ Send your message or screenshot here, it goes straight to the Admin."
-        ),
-        "live_chat_end_btn": "🔚 End Live Chat",
-        "live_chat_ended": "🔚 <b>Live Chat Ended.</b>",
-        "live_chat_sent": "✅ <i>Sent to Admin! (Keep typing or send /cancel to end)</i>",
-        "lang_saved": "✅ <b>Language set to English!</b>",
-        "support_msg": f"🎫 <b>Support Center</b>\n━━━━━━━━━━━━━━━━━━━━\n\nStart Live Chat or contact {SUPPORT}:",
-        "about_msg": (
-            "ℹ️ <b>About NEXORA AI Store</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "⚡ Instant Automated API Delivery\n"
-            "📢 Live Stock Alerts: @DARK67HACK\n"
-            "🎉 Live Purchases: @DARK67HACK\n"
-            f"🎫 Support: {SUPPORT}"
-        ),
-    },
-    "hi": {
-        "btn_shop": "🛒 शॉप",
-        "btn_orders": "📦 मेरे ऑर्डर",
-        "btn_wallet": "💰 वॉलेट",
-        "btn_chat": "💬 लाइव चैट",
-        "btn_support": "🎫 सहायता",
-        "btn_about": "ℹ️ जानकारी",
-        "btn_lang": "🌐 भाषा",
-        "btn_add_bal": "💳 बैलेंस जोड़ें",
-        "btn_back_main": "⬅️ मुख्य मेनू",
-        "btn_back_wallet": "⬅️ वॉलेट पर जाएं",
-        "btn_back_shop": "⬅️ शॉप पर जाएं",
-        "btn_back_cats": "📁 कैटेगरी पर जाएं",
-        "btn_cancel": "❌ रद्द करें",
-        "btn_verify": "✅ मेंबरशिप वेरिफाई करें",
-        "btn_join_ch1": "📢 जॉइन करें (@DARK67HACK)",
-        "btn_join_ch2": "🔔 जॉइन करें (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>एक्सेस प्रतिबंधित — दोनों चैनल जॉइन करें</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "इस बॉट का उपयोग करने के लिए आपको नीचे दिए गए <b>दोनों चैनलों</b> को जॉइन करना होगा:\n\n"
-            "1️⃣ <b>@DARK67HACK</b>\n"
-            "2️⃣ <b>@DARK67HACK</b>\n\n"
-            "जॉइन करने के बाद <b>✅ मेंबरशिप वेरिफाई करें</b> दबाएं 👇"
-        ),
-        "verify_fail": "❌ आपने अभी तक @DARK67HACK और @DARK67HACK दोनों जॉइन नहीं किए हैं!",
-        "verified_ok": "✅ <b>वेरिफिकेशन सफल!</b>",
-        "main_menu": (
-            "👋 <b>स्वागत है, {name}!</b>\n"
-            "🌐 <b>{total_u:,} कुल उपयोगकर्ता</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>NEXORA AI &amp; डिजिटल स्टोर</b> — इंस्टेंट ऑटो डिलीवरी\n\n"
-            "🆔 <b>आपकी आईडी:</b> <code>{uid}</code>\n"
-            "💰 <b>वॉलेट बैलेंस:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>आज का मार्केट रेट:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>हरा बटन = स्टॉक उपलब्ध | लाल बटन = स्टॉक समाप्त</i>\n"
-            "👇 <b>नीचे एक विकल्प चुनें:</b>"
-        ),
-        "shop_header": "🛒 <b>सभी कैटेगरी और लाइव स्टॉक</b>\n━━━━━━━━━━━━━━━━━━━━\nखरीदने के लिए कैटेगरी चुनें 👇",
-        "cat_header": "📁 <b>कैटेगरी: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 <i>उत्पाद: {count}</i>\n\nखरीदने के लिए क्लिक करें 👇",
-        "stock_in": "स्टॉक में ({stk})",
-        "stock_out": "स्टॉक समाप्त (0)",
-        "unit_price": "कीमत",
-        "qty_lbl": "मात्रा",
-        "total_price": "कुल कीमत",
-        "your_bal": "आपका बैलेंस",
-        "buy_tip": "💡 <i>वॉलेट से खरीदने के लिए नीचे हरे Buy Now बटन पर क्लिक करें:</i>",
-        "buy_btn": "🛒 अभी खरीदें (वॉलेट • x{qty})",
-        "oos_btn": "स्टॉक समाप्त (@DARK67HACK देखें)",
-        "oos_alert": "यह उत्पाद अभी स्टॉक में नहीं है! नया स्टॉक आने पर @DARK67HACK पर बताया जाएगा।",
-        "ask_admin": "💬 एडमिन से पूछें (लाइव चैट)",
-        "wallet_view": (
-            "💰 <b>आपका वॉलेट और बैलेंस</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>नाम:</b> {name}\n"
-            "🆔 <b>आईडी:</b> <code>{uid}</code>\n"
-            "💵 <b>बैलेंस:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>कुल ऑर्डर:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>आज का मार्केट रेट:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>"
-        ),
-        "dep_menu": (
-            "💳 <b>वॉलेट में बैलेंस डिपॉजिट करें</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>वर्तमान USDT रेट:</b> <code>1 USDT = ৳{rate:.2f} BDT</code> ({src})\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> ऑटो-वेरिफाई\n"
-            f"⚠️ किसी भी समस्या के लिए {SUPPORT} से संपर्क करें।\n\n"
-            "👇 <b>पेमेंट मेथड चुनें:</b>"
-        ),
-        "insuff_bal": "❌ <b>अपर्याप्त बैलेंस</b>\n━━━━━━━━━━━━━━━━━━━━\n💵 आवश्यक: <code>${total:.2f}</code> | आपका बैलेंस: <code>${bal:.2f}</code>\n\nपहले वॉलेट में बैलेंस जोड़ें:",
-        "no_orders": "📦 <b>मेरे ऑर्डर</b>\n━━━━━━━━━━━━━━━━━━━━\nआपने अभी तक कोई ऑर्डर नहीं किया है।",
-        "orders_history": "📦 <b>ऑर्डर हिस्ट्री</b>\n━━━━━━━━━━━━━━━━━━━━\nविवरण देखने के लिए क्लिक करें 👇",
-        "live_chat_on": "💬 <b>एडमिन के साथ लाइव चैट शुरू!</b>\n📌 <b>विषय:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n✍️ अपना संदेश या स्क्रीनशॉट भेजें:",
-        "live_chat_end_btn": "🔚 चैट समाप्त करें",
-        "live_chat_ended": "🔚 <b>लाइव चैट समाप्त।</b>",
-        "live_chat_sent": "✅ <i>एडमिन को भेज दिया गया!</i>",
-        "lang_saved": "✅ <b>भाषा हिन्दी सेट हो गई है!</b>",
-        "support_msg": f"🎫 <b>सहायता केंद्र</b>\n━━━━━━━━━━━━━━━━━━━━\nलाइव चैट करें या {SUPPORT} से संपर्क करें:",
-        "about_msg": f"ℹ️ <b>NEXORA AI स्टोर</b>\n⚡ इंस्टेंट API डिलीवरी\n📢 @DARK67HACK | 🎉 @DARK67HACK\n🎫 {SUPPORT}",
-    },
-    "ms": {
-        "btn_shop": "🛒 Kedai",
-        "btn_orders": "📦 Pesanan Saya",
-        "btn_wallet": "💰 Dompet",
-        "btn_chat": "💬 Sembang Langsung",
-        "btn_support": "🎫 Bantuan",
-        "btn_about": "ℹ️ Info",
-        "btn_lang": "🌐 Bahasa",
-        "btn_add_bal": "💳 Tambah Baki",
-        "btn_back_main": "⬅️ Menu Utama",
-        "btn_back_wallet": "⬅️ Kembali ke Dompet",
-        "btn_back_shop": "⬅️ Kembali ke Kedai",
-        "btn_back_cats": "📁 Kembali ke Kategori",
-        "btn_cancel": "❌ Batal",
-        "btn_verify": "✅ Sahkan Keahlian",
-        "btn_join_ch1": "📢 Sertai (@DARK67HACK)",
-        "btn_join_ch2": "🔔 Sertai (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>Akses Terhad — Sertai Kedua-dua Saluran</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "Untuk menggunakan bot ini, anda mesti menyertai <b>kedua-dua saluran</b>:\n\n"
-            "1️⃣ <b>@DARK67HACK</b>\n"
-            "2️⃣ <b>@DARK67HACK</b>\n\n"
-            "Selepas menyertai, tekan <b>✅ Sahkan Keahlian</b> 👇"
-        ),
-        "verify_fail": "❌ Anda belum menyertai @DARK67HACK dan @DARK67HACK!",
-        "verified_ok": "✅ <b>Berjaya Disahkan!</b>",
-        "main_menu": (
-            "👋 <b>Selamat datang, {name}!</b>\n"
-            "🌐 <b>{total_u:,} jumlah pengguna</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>NEXORA AI &amp; Kedai Digital</b> — Penghantaran Automatik\n\n"
-            "🆔 <b>ID Anda:</b> <code>{uid}</code>\n"
-            "💰 <b>Baki Dompet:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>Kadar Pasaran Harian:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>Hijau = Ada Stok | Merah = Habis Stok</i>\n"
-            "👇 <b>Pilih menu di bawah:</b>"
-        ),
-        "shop_header": "🛒 <b>Kategori &amp; Stok Langsung</b>\n━━━━━━━━━━━━━━━━━━━━\nPilih kategori di bawah 👇",
-        "cat_header": "📁 <b>Kategori: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 <i>Produk: {count}</i>\n\nTekan produk untuk beli 👇",
-        "stock_in": "Ada Stok ({stk})",
-        "stock_out": "Habis Stok (0)",
-        "unit_price": "Harga Seunit",
-        "qty_lbl": "Kuantiti",
-        "total_price": "Jumlah Harga",
-        "your_bal": "Baki Anda",
-        "buy_tip": "💡 <i>Tekan butang hijau di bawah untuk membeli menggunakan Baki Dompet:</i>",
-        "buy_btn": "🛒 Beli Sekarang (Dompet • x{qty})",
-        "oos_btn": "Habis Stok (Semak @DARK67HACK)",
-        "oos_alert": "Stok produk ini telah habis! Stok baharu akan diumumkan di @DARK67HACK.",
-        "ask_admin": "💬 Tanya Admin (Live Chat)",
-        "wallet_view": (
-            "💰 <b>Dompet &amp; Baki Anda</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>Nama:</b> {name}\n"
-            "🆔 <b>ID:</b> <code>{uid}</code>\n"
-            "💵 <b>Baki:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>Jumlah Pesanan:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>Kadar Semasa:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>"
-        ),
-        "dep_menu": (
-            "💳 <b>Deposit Baki ke Dompet</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>Harga Pasaran USDT:</b> <code>1 USDT = ৳{rate:.2f} BDT</code> ({src})\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> Pengesahan Automatik\n"
-            f"⚠️ Jika ada masalah deposit, hubungi {SUPPORT} segera.\n\n"
-            "👇 <b>Pilih kaedah pembayaran:</b>"
-        ),
-        "insuff_bal": "❌ <b>Baki Tidak Mencukupi</b>\n━━━━━━━━━━━━━━━━━━━━\n💵 Diperlukan: <code>${total:.2f}</code> | Baki Anda: <code>${bal:.2f}</code>\n\nSila tambah baki dahulu:",
-        "no_orders": "📦 <b>Pesanan Saya</b>\n━━━━━━━━━━━━━━━━━━━━\nAnda belum membuat sebarang pesanan.",
-        "orders_history": "📦 <b>Sejarah Pesanan</b>\n━━━━━━━━━━━━━━━━━━━━\nTekan pesanan untuk butiran 👇",
-        "live_chat_on": "💬 <b>Sembang Langsung dengan Admin!</b>\n📌 <b>Topik:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n✍️ Hantar mesej atau tangkap layar anda di sini:",
-        "live_chat_end_btn": "🔚 Tamat Sembang",
-        "live_chat_ended": "🔚 <b>Sembang Langsung Tamat.</b>",
-        "live_chat_sent": "✅ <i>Dihantar kepada Admin!</i>",
-        "lang_saved": "✅ <b>Bahasa ditetapkan ke Bahasa Melayu!</b>",
-        "support_msg": f"🎫 <b>Pusat Bantuan</b>\n━━━━━━━━━━━━━━━━━━━━\nMulakan Sembang Langsung atau hubungi {SUPPORT}:",
-        "about_msg": f"ℹ️ <b>Tentang NEXORA AI Store</b>\n⚡ Penghantaran API Automatik\n📢 @DARK67HACK | 🎉 @DARK67HACK\n🎫 {SUPPORT}",
-    },
-    "ar": {
-        "btn_shop": "🛒 المتجر",
-        "btn_orders": "📦 طلباتي",
-        "btn_wallet": "💰 المحفظة",
-        "btn_chat": "💬 محادثة مباشرة",
-        "btn_support": "🎫 الدعم",
-        "btn_about": "ℹ️ حول",
-        "btn_lang": "🌐 اللغة",
-        "btn_add_bal": "💳 شحن الرصيد",
-        "btn_back_main": "⬅️ القائمة الرئيسية",
-        "btn_back_wallet": "⬅️ العودة للمحفظة",
-        "btn_back_shop": "⬅️ العودة للمتجر",
-        "btn_back_cats": "📁 العودة للأقسام",
-        "btn_cancel": "❌ إلغاء",
-        "btn_verify": "✅ تحقق من الاشتراك",
-        "btn_join_ch1": "📢 اشترك (@DARK67HACK)",
-        "btn_join_ch2": "🔔 اشترك (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>الوصول مقيد — اشترك في القناتين</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "لاستخدام البوت يجب الاشتراك في <b>كلتا القناتين</b>:\n\n"
-            "1️⃣ <b>@DARK67HACK</b>\n"
-            "2️⃣ <b>@DARK67HACK</b>\n\n"
-            "بعد الاشتراك اضغط <b>✅ تحقق من الاشتراك</b> 👇"
-        ),
-        "verify_fail": "❌ لم تشترك في @DARK67HACK و @DARK67HACK بعد!",
-        "verified_ok": "✅ <b>تم التحقق بنجاح!</b>",
-        "main_menu": (
-            "👋 <b>أهلاً بك، {name}!</b>\n"
-            "🌐 <b>{total_u:,} مستخدم</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>متجر NEXORA AI</b> — تسليم فوري تلقائي\n\n"
-            "🆔 <b>معرفك:</b> <code>{uid}</code>\n"
-            "💰 <b>رصيد المحفظة:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>السعر اليومي المباشر:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>الأخضر = متوفر | الأحمر = نفذت الكمية</i>\n"
-            "👇 <b>اختر من القائمة:</b>"
-        ),
-        "shop_header": "🛒 <b>الأقسام والمخزون المباشر</b>\n━━━━━━━━━━━━━━━━━━━━\nاختر قسماً للطلب 👇",
-        "cat_header": "📁 <b>القسم: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 <i>المنتجات: {count}</i>\n\nاضغط على المنتج للشراء 👇",
-        "stock_in": "متوفر ({stk})",
-        "stock_out": "نفذ المخزون (0)",
-        "unit_price": "سعر الوحدة",
-        "qty_lbl": "الكمية",
-        "total_price": "الإجمالي",
-        "your_bal": "رصيدك",
-        "buy_tip": "💡 <i>اضغط على الزر الأخضر للشراء من رصيد المحفظة:</i>",
-        "buy_btn": "🛒 شراء الآن (المحفظة • x{qty})",
-        "oos_btn": "نفذ المخزون (@DARK67HACK)",
-        "oos_alert": "نفذت كمية هذا المنتج حالياً! تابع @DARK67HACK عند التوفر.",
-        "ask_admin": "💬 اسأل الإدارة (محادثة مباشرة)",
-        "wallet_view": (
-            "💰 <b>محفظتك ورصيدك</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>الاسم:</b> {name}\n"
-            "🆔 <b>المعرف:</b> <code>{uid}</code>\n"
-            "💵 <b>الرصيد:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>الطلبات:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>سعر السوق:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>"
-        ),
-        "dep_menu": (
-            "💳 <b>إيداع رصيد في المحفظة</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>سعر USDT الحالي:</b> <code>1 USDT = ৳{rate:.2f} BDT</code> ({src})\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> تحقق تلقائي\n"
-            f"⚠️ لأي مشكلة تواصل مع {SUPPORT} فوراً.\n\n"
-            "👇 <b>اختر طريقة الدفع:</b>"
-        ),
-        "insuff_bal": "❌ <b>الرصيد غير كافٍ</b>\n━━━━━━━━━━━━━━━━━━━━\n💵 المطلوب: <code>${total:.2f}</code> | رصيدك: <code>${bal:.2f}</code>\n\nيرجى شحن الرصيد أولاً:",
-        "no_orders": "📦 <b>طلباتي</b>\n━━━━━━━━━━━━━━━━━━━━\nلم تقم بأي طلب بعد.",
-        "orders_history": "📦 <b>سجل الطلبات</b>\n━━━━━━━━━━━━━━━━━━━━\nاضغط لعرض التفاصيل 👇",
-        "live_chat_on": "💬 <b>تم الاتصال بالمحادثة المباشرة مع الإدارة!</b>\n📌 <b>الموضوع:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n✍️ أرسل رسالتك أو الصورة هنا:",
-        "live_chat_end_btn": "🔚 إنهاء المحادثة",
-        "live_chat_ended": "🔚 <b>تم إنهاء المحادثة.</b>",
-        "live_chat_sent": "✅ <i>تم الإرسال للإدارة!</i>",
-        "lang_saved": "✅ <b>تم تعيين اللغة إلى العربية!</b>",
-        "support_msg": f"🎫 <b>مركز الدعم</b>\n━━━━━━━━━━━━━━━━━━━━\nابدأ محادثة مباشرة أو تواصل مع {SUPPORT}:",
-        "about_msg": f"ℹ️ <b>حول متجر NEXORA AI</b>\n⚡ تسليم تلقائي فوري\n📢 @DARK67HACK | 🎉 @DARK67HACK\n🎫 {SUPPORT}",
-    },
-    "ur": {
-        "btn_shop": "🛒 شاپ",
-        "btn_orders": "📦 میرے آرڈرز",
-        "btn_wallet": "💰 والٹ",
-        "btn_chat": "💬 لائیو چیٹ",
-        "btn_support": "🎫 سپورٹ",
-        "btn_about": "ℹ️ معلومات",
-        "btn_lang": "🌐 زبان",
-        "btn_add_bal": "💳 بیلنس شامل کریں",
-        "btn_back_main": "⬅️ مین مینو",
-        "btn_back_wallet": "⬅️ والٹ پر جائیں",
-        "btn_back_shop": "⬅️ شاپ پر جائیں",
-        "btn_back_cats": "📁 کیٹیگریز پر جائیں",
-        "btn_cancel": "❌ منسوخ کریں",
-        "btn_verify": "✅ ممبرشپ ویریفائی کریں",
-        "btn_join_ch1": "📢 جوائن کریں (@DARK67HACK)",
-        "btn_join_ch2": "🔔 جوائن کریں (@DARK67HACK)",
-        "force_join": (
-            "🛡️ <b>رسائی محدود ہے — دونوں چینلز جوائن کریں</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "بوٹ استعمال کرنے کے لیے نیچے دیے گئے <b>دونوں چینلز</b> جوائن کرنا ضروری ہے:\n\n"
-            "1️⃣ <b>@DARK67HACK</b>\n"
-            "2️⃣ <b>@DARK67HACK</b>\n\n"
-            "جوائن کرنے کے بعد <b>✅ ممبرشپ ویریفائی کریں</b> پر کلک کریں 👇"
-        ),
-        "verify_fail": "❌ آپ نے ابھی تک @DARK67HACK اور @DARK67HACK دونوں جوائن نہیں کیے!",
-        "verified_ok": "✅ <b>تصدیق مکمل ہو گئی!</b>",
-        "main_menu": (
-            "👋 <b>خوش آمدید، {name}!</b>\n"
-            "🌐 <b>{total_u:,} کل صارفین</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 <b>NEXORA AI اور ڈیجیٹل اسٹور</b> — فوری آٹو ڈیلیوری\n\n"
-            "🆔 <b>آپ کی آئی ڈی:</b> <code>{uid}</code>\n"
-            "💰 <b>والٹ بیلنس:</b> <code>${bal:.2f} USDT</code>\n"
-            "💱 <b>آج کا مارکیٹ ریٹ:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
-            "💡 <i>سبز بٹن = اسٹاک موجود | لال بٹن = اسٹاک ختم</i>\n"
-            "👇 <b>نیچے سے آپشن منتخب کریں:</b>"
-        ),
-        "shop_header": "🛒 <b>تمام کیٹیگریز اور لائیو اسٹاک</b>\n━━━━━━━━━━━━━━━━━━━━\nخریدنے کے لیے کیٹیگری منتخب کریں 👇",
-        "cat_header": "📁 <b>کیٹیگری: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n📦 <i>پروڈکٹس: {count}</i>\n\nخریدنے کے لیے کلک کریں 👇",
-        "stock_in": "اسٹاک موجود ({stk})",
-        "stock_out": "اسٹاک ختم (0)",
-        "unit_price": "قیمت",
-        "qty_lbl": "تعداد",
-        "total_price": "کل قیمت",
-        "your_bal": "آپ کا بیلنس",
-        "buy_tip": "💡 <i>والٹ سے خریدنے کے لیے نیچے سبز Buy Now بٹن پر کلک کریں:</i>",
-        "buy_btn": "🛒 ابھی خریدیں (والٹ • x{qty})",
-        "oos_btn": "اسٹاک ختم (@DARK67HACK دیکھیں)",
-        "oos_alert": "یہ پروڈکٹ فی الحال اسٹاک میں نہیں ہے! نیا اسٹاک آنے پر @DARK67HACK پر اطلاع دی جائے گی۔",
-        "ask_admin": "💬 ایڈمن سے پوچھیں (لائیو چیٹ)",
-        "wallet_view": (
-            "💰 <b>آپ کا والٹ اور بیلنس</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "👤 <b>نام:</b> {name}\n"
-            "🆔 <b>آئی ڈی:</b> <code>{uid}</code>\n"
-            "💵 <b>بیلنس:</b> <code>${bal:.2f} USDT</code>\n"
-            "📦 <b>کل آرڈرز:</b> <code>{orders_cnt}</code>\n"
-            "💱 <b>لائیو ریٹ:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>"
-        ),
-        "dep_menu": (
-            "💳 <b>والٹ میں بیلنس جمع کروائیں</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "💱 <b>موجودہ USDT ریٹ:</b> <code>1 USDT = ৳{rate:.2f} BDT</code> ({src})\n\n"
-            "🔹 <b>TRC20 / Binance UID:</b> آٹو ویریفائی سسٹم\n"
-            f"⚠️ کسی بھی مسئلے کے لیے فوری {SUPPORT} سے رابطہ کریں۔\n\n"
-            "👇 <b>ادائیگی کا طریقہ منتخب کریں:</b>"
-        ),
-        "insuff_bal": "❌ <b>ناکافی بیلنس</b>\n━━━━━━━━━━━━━━━━━━━━\n💵 درکار رقم: <code>${total:.2f}</code> | آپ کا بیلنس: <code>${bal:.2f}</code>\n\nپہلے والٹ میں بیلنس جمع کروائیں:",
-        "no_orders": "📦 <b>میرے آرڈرز</b>\n━━━━━━━━━━━━━━━━━━━━\nآپ نے ابھی تک کوئی آرڈر نہیں دیا۔",
-        "orders_history": "📦 <b>آرڈر ہسٹری</b>\n━━━━━━━━━━━━━━━━━━━━\nتفصیل دیکھنے کے لیے کلک کریں 👇",
-        "live_chat_on": "💬 <b>ایڈمن کے ساتھ لائیو چیٹ شروع!</b>\n📌 <b>موضوع:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n✍️ اپنا پیغام یا اسکرین شاٹ یہاں بھیجیں:",
-        "live_chat_end_btn": "🔚 چیٹ ختم کریں",
-        "live_chat_ended": "🔚 <b>لائیو چیٹ ختم ہو گئی۔</b>",
-        "live_chat_sent": "✅ <i>ایڈمن کو بھیج دیا گیا!</i>",
-        "lang_saved": "✅ <b>زبان اردو پر سیٹ کر دی گئی ہے!</b>",
-        "support_msg": f"🎫 <b>سپورٹ سینٹر</b>\n━━━━━━━━━━━━━━━━━━━━\nلائیو چیٹ کریں یا {SUPPORT} سے رابطہ کریں:",
-        "about_msg": f"ℹ️ <b>NEXORA AI اسٹور</b>\n⚡ فوری API ڈیلیوری\n📢 @DARK67HACK | 🎉 @DARK67HACK\n🎫 {SUPPORT}",
+        "btn_shop": "✿ Shop",
+        "btn_orders": "⚝ My Orders",
+        "btn_wallet": "🃜 Wallet",
+        "btn_chat": "✮𓏲ּ𝄢 Live Chat",
+        "btn_support": "❆ Support",
+        "btn_about": "ⓘ About",
+        "btn_lang": "Language",
+        "btn_add_bal": "✙ Add Balance",
+        "btn_back_main": "Back to Main Menu",
+        "btn_back_wallet": "Back to Wallet",
+        "btn_back_shop": "Back to Shop",
+        "btn_back_cats": "Back to Categories",
+        "btn_cancel": "𓏴 Cancel",
+        "btn_back": "Back",
+        "error_buy": "✪ Purchase failed — please try again.",
+        "processing": "𖣘 Processing...",
+        "btn_verify": "✪ Verify Membership",
+        "btn_join_ch1": "✪ Join @DARK67HACK",
+        "btn_join_ch2": "✪ Join @DARK67HACK",
+        "force_join": "✪ <b>𝐀𝐂𝐂𝐄𝐒𝐒 𝐑𝐄𝐒𝐓𝐑𝐈𝐂𝐓𝐄𝐃 — 𝐉𝐎𝐈𝐍 𝐁𝐎𝐓𝐇 𝐂𝐇𝐀𝐍𝐍𝐄𝐋𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\nTo use this bot you MUST join <b>both</b> channels below:\n\n1. <b>@DARK67HACK</b> (stock & offers)\n2. <b>@DARK67HACK</b> (live purchase updates)\n\nAfter joining both channels, tap <b>Verify Membership</b> below",
+        "verify_fail": "You have not joined @DARK67HACK and @DARK67HACK yet!",
+        "verified_ok": "✪ <b>𝐕𝐄𝐑𝐈𝐅𝐈𝐂𝐀𝐓𝐈𝐎𝐍 𝐂𝐎𝐌𝐏𝐋𝐄𝐓𝐄!</b>",
+        "main_menu": "𝐖𝐄𝐋𝐂𝐎𝐌𝐄, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐄𝐗𝐎𝐑𝐀 𝐀𝐈 & 𝐃𝐈𝐆𝐈𝐓𝐀𝐋 𝐒𝐓𝐎𝐑𝐄</b> — 𝐈𝐍𝐒𝐓𝐀𝐍𝐓 𝐀𝐔𝐓𝐎 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐘\n\n<b>𝐘𝐎𝐔𝐑 𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐔𝐒𝐄𝐑𝐒:</b> <code>{total_u:,}</code>\n<b>𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐆𝐑𝐄𝐄𝐍 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n𝐂𝐇𝐎𝐎𝐒𝐄 𝐀𝐍 𝐎𝐏𝐓𝐈𝐎𝐍 𝐁𝐄𝐋𝐎𝐖:",
+        "shop_header": "✿ <b>𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 & 𝐋𝐈𝐕𝐄 𝐒𝐓𝐎𝐂𝐊</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>𝐆𝐑𝐄𝐄𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n\n𝐓𝐀𝐏 𝐀𝐍𝐘 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐘 𝐓𝐎 𝐎𝐑𝐃𝐄𝐑",
+        "cat_header": "✿ <b>𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐘: {cat}</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>𝐏𝐑𝐎𝐃𝐔𝐂𝐓𝐒: {count}</i>\n\n𝐓𝐀𝐏 𝐀𝐍𝐘 𝐏𝐑𝐎𝐃𝐔𝐂𝐓 𝐓𝐎 𝐁𝐔𝐘",
+        "stock_in": "𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 ({stk})",
+        "stock_out": "𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊 (0)",
+        "stock_manual": "𝐌𝐀𝐍𝐔𝐀𝐋 — 𝐀𝐃𝐌𝐈𝐍 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐒 𝐀𝐅𝐓𝐄𝐑 𝐎𝐑𝐃𝐄𝐑",
+        "unit_price": "𝐔𝐍𝐈𝐓 𝐏𝐑𝐈𝐂𝐄",
+        "qty_lbl": "𝐐𝐔𝐀𝐍𝐓𝐈𝐓𝐘",
+        "total_price": "𝐓𝐎𝐓𝐀𝐋 𝐏𝐑𝐈𝐂𝐄",
+        "your_bal": "𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄",
+        "buy_tip": "<i>𝐂𝐋𝐈𝐂𝐊 𝐓𝐇𝐄 𝐁𝐔𝐘 𝐍𝐎𝐖 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐓𝐎 𝐏𝐀𝐘 𝐖𝐈𝐓𝐇 𝐘𝐎𝐔𝐑 𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</i>",
+        "buy_btn": "✮ Buy Now (Wallet • x{qty})",
+        "oos_btn": "𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊",
+        "oos_alert": "𝐓𝐇𝐈𝐒 𝐏𝐑𝐎𝐃𝐔𝐂𝐓 𝐈𝐒 𝐂𝐔𝐑𝐑𝐄𝐍𝐓𝐋𝐘 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊! 𝐑𝐄𝐒𝐓𝐎𝐂𝐊𝐒 𝐀𝐑𝐄 𝐀𝐍𝐍𝐎𝐔𝐍𝐂𝐄𝐃 𝐈𝐍 @DARK67HACK.",
+        "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
+        "wallet_view": "🃜 <b>𝐘𝐎𝐔𝐑 𝐒𝐇𝐎𝐏 𝐖𝐀𝐋𝐋𝐄𝐓 & 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐀𝐌𝐄:</b> {name}\n<b>𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐎𝐑𝐃𝐄𝐑𝐒:</b> <code>{orders_cnt}</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐓𝐎𝐏 𝐔𝐏 𝐕𝐈𝐀 𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘!</i>",
+        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐘𝐎𝐔 𝐌𝐔𝐒𝐓 𝐔𝐒𝐄 <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b>\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
+        "insuff_bal": "<b>𝐈𝐍𝐒𝐔𝐅𝐅𝐈𝐂𝐈𝐄𝐍𝐓 𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐎𝐑𝐃𝐄𝐑 𝐓𝐎𝐓𝐀𝐋:</b> <code>${total:.2f} USDT</code>\n<b>𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n\n𝐏𝐋𝐄𝐀𝐒𝐄 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐈𝐍𝐓𝐎 𝐘𝐎𝐔𝐑 𝐖𝐀𝐋𝐋𝐄𝐓 𝐅𝐈𝐑𝐒𝐓:",
+        "no_orders": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐘𝐎𝐔 𝐇𝐀𝐕𝐄𝐍'𝐓 𝐏𝐋𝐀𝐂𝐄𝐃 𝐀𝐍𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐘𝐄𝐓.",
+        "orders_history": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐇𝐈𝐒𝐓𝐎𝐑𝐘</b>\n━━━━━━━━━━━━━━━━━━━━\n𝐓𝐀𝐏 𝐀𝐍 𝐎𝐑𝐃𝐄𝐑 𝐁𝐄𝐋𝐎𝐖 𝐓𝐎 𝐕𝐈𝐄𝐖 𝐃𝐄𝐓𝐀𝐈𝐋𝐒",
+        "live_chat_on": "✮𓏲ּ𝄢 <b>𝐋𝐈𝐕𝐄 𝐂𝐇𝐀𝐓 𝐂𝐎𝐍𝐍𝐄𝐂𝐓𝐄𝐃 𝐖𝐈𝐓𝐇 𝐀𝐃𝐌𝐈𝐍!</b>\n<b>𝐓𝐎𝐏𝐈𝐂:</b> <i>{ctx}</i>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐒𝐄𝐍𝐃 𝐘𝐎𝐔𝐑 𝐌𝐄𝐒𝐒𝐀𝐆𝐄 𝐎𝐑 𝐒𝐂𝐑𝐄𝐄𝐍𝐒𝐇𝐎𝐓 𝐇𝐄𝐑𝐄, 𝐈𝐓 𝐆𝐎𝐄𝐒 𝐒𝐓𝐑𝐀𝐈𝐆𝐇𝐓 𝐓𝐎 𝐓𝐇𝐄 𝐀𝐃𝐌𝐈𝐍.",
+        "live_chat_end_btn": "𓏴 End Live Chat",
+        "live_chat_ended": "𓏴 <b>𝐋𝐈𝐕𝐄 𝐂𝐇𝐀𝐓 𝐄𝐍𝐃𝐄𝐃.</b>",
+        "live_chat_sent": "<i>𝐒𝐄𝐍𝐓 𝐓𝐎 𝐀𝐃𝐌𝐈𝐍! (𝐊𝐄𝐄𝐏 𝐓𝐘𝐏𝐈𝐍𝐆 𝐎𝐑 𝐒𝐄𝐍𝐃 /𝐂𝐀𝐍𝐂𝐄𝐋 𝐓𝐎 𝐄𝐍𝐃)</i>",
+        "lang_saved": "✪ <b>𝐋𝐀𝐍𝐆𝐔𝐀𝐆𝐄 𝐒𝐄𝐓 𝐓𝐎 𝐄𝐍𝐆𝐋𝐈𝐒𝐇!</b>",
+        "support_msg": f"❆ <b>𝐒𝐔𝐏𝐏𝐎𝐑𝐓 𝐂𝐄𝐍𝐓𝐄𝐑</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐒𝐓𝐀𝐑𝐓 𝐋𝐈𝐕𝐄 𝐂𝐇𝐀𝐓 𝐎𝐑 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT}:",
+        "about_msg": f"ⓘ <b>𝐀𝐁𝐎𝐔𝐓 𝐍𝐄𝐗𝐎𝐑𝐀 𝐀𝐈 𝐒𝐓𝐎𝐑𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐈𝐍𝐒𝐓𝐀𝐍𝐓 𝐀𝐔𝐓𝐎𝐌𝐀𝐓𝐄𝐃 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐘\n𝐋𝐈𝐕𝐄 𝐒𝐓𝐎𝐂𝐊 𝐀𝐋𝐄𝐑𝐓𝐒: @DARK67HACK\n𝐋𝐈𝐕𝐄 𝐏𝐔𝐑𝐂𝐇𝐀𝐒𝐄𝐒: @DARK67HACK\n𝐒𝐔𝐏𝐏𝐎𝐑𝐓: {SUPPORT}",
+        "manual_wait": "𖣘 <b>𝐘𝐎𝐔𝐑 𝐎𝐑𝐃𝐄𝐑 𝐈𝐒 𝐏𝐄𝐍𝐃𝐈𝐍𝐆</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐏𝐋𝐄𝐀𝐒𝐄 𝐖𝐀𝐈𝐓 𝐀 𝐌𝐎𝐌𝐄𝐍𝐓, 𝐎𝐔𝐑 𝐀𝐃𝐌𝐈𝐍 𝐖𝐈𝐋𝐋 𝐂𝐇𝐄𝐂𝐊 𝐀𝐍𝐃 𝐀𝐂𝐓𝐈𝐕𝐀𝐓𝐄 𝐈𝐓.\n\n<b>𝐎𝐑𝐃𝐄𝐑 𝐈𝐃:</b> <code>{code}</code>",
+        "order_delivered": "✮ <b>𝐎𝐑𝐃𝐄𝐑 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐄𝐃!</b>\n<b>𝐎𝐑𝐃𝐄𝐑 𝐈𝐃:</b> <code>{code}</code>\n<b>𝐏𝐑𝐎𝐃𝐔𝐂𝐓:</b> {title} (x{qty})\n━━━━━━━━━━━━━━━━━━━━\n<b>𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐘:</b>\n{deliv}",
+        "deposit_submitted": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐒𝐔𝐁𝐌𝐈𝐓𝐓𝐄𝐃! (#{{dep_id}})</b>\n<b>𝐔𝐒𝐃𝐓:</b> <code>${{amt:.2f}}</code> | <code>৳{{bdt:.2f}}</code>\n𝐀𝐃𝐌𝐈𝐍 𝐖𝐈𝐋𝐋 𝐀𝐏𝐏𝐑𝐎𝐕𝐄 𝐒𝐇𝐎𝐑𝐓𝐋𝐘. 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄: {SUPPORT}",
+        "deposit_approved": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐀𝐏𝐏𝐑𝐎𝐕𝐄𝐃! (#{{dep_id}})</b>\n<b>𝐂𝐑𝐄𝐃𝐈𝐓𝐄𝐃:</b> <code>+${{amt:.2f}} USDT</code>\n<b>𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${{bal:.2f}} USDT</code>",
+        "deposit_rejected": f"𓏴 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 #{{dep_id}} 𝐑𝐄𝐉𝐄𝐂𝐓𝐄𝐃. 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT}.",
+        "lang_pick": "ⓘ <b>ভাষা নির্বাচন করুন / Select Your Language</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবাংলা — বাংলা ভাষায় বটটি ব্যবহার করুন\nEnglish — Use the bot in English",
     },
 }
 
+
+# Reply-keyboard texts carry the working icon (kbtn appends it), so the
+# map must use the same with-icon texts, otherwise button taps never match.
 BTN_ACTION_MAP = {}
 for _lcode, _dict in TR.items():
-    BTN_ACTION_MAP[_dict["btn_shop"]] = "shop"
-    BTN_ACTION_MAP[_dict["btn_orders"]] = "orders"
-    BTN_ACTION_MAP[_dict["btn_wallet"]] = "wallet"
-    BTN_ACTION_MAP[_dict["btn_chat"]] = "chat"
-    BTN_ACTION_MAP[_dict["btn_support"]] = "support"
-    BTN_ACTION_MAP[_dict["btn_about"]] = "about"
-    BTN_ACTION_MAP[_dict["btn_lang"]] = "lang"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_shop"])] = "shop"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_orders"])] = "orders"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_wallet"])] = "wallet"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_chat"])] = "chat"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_support"])] = "support"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_about"])] = "about"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_lang"])] = "lang"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_add_bal"])] = "deposit"
 
 MENU_BUTTON_TEXTS = set(BTN_ACTION_MAP.keys()) | {"/start", "/admin", "/cancel"}
 
 def t(user_id: int, key: str, **kwargs) -> str:
+    # Redesign: only bn/en are supported; any other stored language falls back to English.
     lang = get_user_lang(user_id) or "en"
+    if lang not in ("bn", "en"):
+        lang = "en"
+    # Button names are ALWAYS English (spec), whatever the body language is.
+    if key.startswith("btn_"):
+        lang = "en"
     d = TR.get(lang, TR["en"])
     val = d.get(key, TR["en"].get(key, key))
     if kwargs:
@@ -647,7 +330,7 @@ class StyledInlineButton(types.InlineKeyboardButton):
         return json.dumps(self.to_dict())
 
 def make_stock_button(text: str, in_stock: bool, **kwargs) -> StyledInlineButton:
-    return StyledInlineButton(text=text, style="success" if in_stock else "danger", **kwargs)
+    return StyledInlineButton(text=_with_work_icon(text), style="success" if in_stock else "danger", **kwargs)
 
 def safe_html(text) -> str:
     if text is None:
@@ -665,7 +348,7 @@ def clean_product_info(info_text: str) -> str:
         return ""
     lines = []
     for line in str(info_text).splitlines():
-        if "💵" in line and "Price:" in line:
+        if "🃜" in line and "Price:" in line:
             continue
         lines.append(line)
     return "\n".join(lines).strip()
@@ -687,36 +370,36 @@ def get_product_category(title: str, custom_folder: str = None, api_category: st
         return str(api_category).strip()
     t_up = (title or "").upper()
     if "AUTODESK" in t_up or "AUTOCAD" in t_up or "MAYA" in t_up or "3DS" in t_up:
-        return "🅰️ AUTODESK"
+        return "AUTODESK"
     if "CANVA" in t_up:
-        return "🎨 CANVA"
+        return "CANVA"
     if "CAPCUT" in t_up:
-        return "🎬 CAPCUT"
+        return "CAPCUT"
     if "CHATGPT" in t_up or "OPENAI" in t_up or "GPT" in t_up:
-        return "🧠 CHATGPT"
+        return "CHATGPT"
     if "EMAIL" in t_up or "GMAIL" in t_up or "OUTLOOK" in t_up or "HOTMAIL" in t_up or "EDU MAIL" in t_up:
-        return "✉️ EMAILS"
+        return "EMAILS"
     if "GROK" in t_up or "XAI" in t_up:
-        return "⚡ GROK"
+        return "GROK"
     if "MICROSOFT" in t_up or "OFFICE" in t_up or "WINDOWS" in t_up or "COPILOT" in t_up:
-        return "💻 MICROSOFT"
+        return "MICROSOFT"
     if "CLAUDE" in t_up or "ANTHROPIC" in t_up:
-        return "✳️ CLAUDE"
+        return "CLAUDE"
     if "COUPON" in t_up or "VOUCHER" in t_up or "PROMO" in t_up:
-        return "🛍️ COUPONS"
+        return "COUPONS"
     if any(k in t_up for k in ("GEMINI", "PERPLEXITY", "MUSE", "AI")):
-        return "🤖 GEMINI / AI"
+        return "GEMINI / AI"
     if any(k in t_up for k in ("ADOBE", "EDITOR", "PDF", "ILOVEPDF")):
-        return "🎨 ADOBE"
+        return "ADOBE"
     if any(k in t_up for k in ("TELEGRAM", "NUMBER", "US NUMBER")):
-        return "📱 TELEGRAM"
+        return "TELEGRAM"
     if any(k in t_up for k in ("NOTION", "JETBRAINS", "MIRO", "WISPR")):
-        return "⚙️ TOOLS & PANELS"
+        return "TOOLS & PANELS"
     if any(k in t_up for k in ("VPN", "NORD", "PROXY")):
-        return "🔒 VPN & PROXY"
+        return "VPN & PROXY"
     if any(k in t_up for k in ("YOUTUBE", "STREAM", "PREMIUM", "NETFLIX", "SPOTIFY")):
-        return "📺 STREAMING"
-    return "📦 OTHERS"
+        return "STREAMING"
+    return "OTHERS"
 
 # ============================================================
 #  DATABASE CORE & SUPABASE CLOUD SYNC / RECOVERY
@@ -826,6 +509,17 @@ def ensure_extended_schema():
             message_text    TEXT,
             created_at      TEXT DEFAULT (datetime('now'))
         );
+        -- Per-piece stock (redesign): one row = one sellable piece
+        -- (a text block that may contain a link + a Gmail + a password).
+        CREATE TABLE IF NOT EXISTS stock_items (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id      INTEGER NOT NULL,
+            content         TEXT NOT NULL,
+            sold            INTEGER DEFAULT 0,
+            sold_order_id   INTEGER DEFAULT NULL,
+            created_at      TEXT DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_items_product ON stock_items(product_id, sold);
         """)
         user_cols = [r["name"] for r in con.execute("PRAGMA table_info(users)").fetchall()]
         if "balance" not in user_cols:
@@ -854,6 +548,12 @@ def ensure_extended_schema():
             con.execute("ALTER TABLE products ADD COLUMN stock_int INTEGER DEFAULT 1")
         if "category_raw" not in prod_cols:
             con.execute("ALTER TABLE products ADD COLUMN category_raw TEXT DEFAULT NULL")
+        if "delivery_type" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN delivery_type TEXT")
+        # Existing products: no API link = manual (old behaviour), API link = auto.
+        # Only NULL rows are touched, so an admin-changed type is never reverted.
+        con.execute("UPDATE products SET delivery_type='manual' WHERE delivery_type IS NULL AND api_product_id IS NULL")
+        con.execute("UPDATE products SET delivery_type='auto' WHERE delivery_type IS NULL AND api_product_id IS NOT NULL")
 
         dep_cols = [r["name"] for r in con.execute("PRAGMA table_info(deposit_requests)").fetchall()]
         if "bdt_amount" not in dep_cols:
@@ -888,6 +588,7 @@ SUPABASE_TABLES = [
     ("users", "user_id"),
     ("custom_folders", "id"),
     ("products", "id"),
+    ("stock_items", "id"),
     ("orders", "id"),
     ("deposit_requests", "id"),
     ("used_transactions", "tx_id"),
@@ -1141,7 +842,7 @@ def get_active_folders():
         return con.execute("SELECT * FROM custom_folders WHERE active=1 ORDER BY sort_order, id").fetchall()
 
 def ensure_folder_exists(folder_name: str) -> int:
-    fname = (folder_name or "📦 OTHERS").strip()
+    fname = (folder_name or "OTHERS").strip()
     with db() as con:
         con.execute("INSERT OR IGNORE INTO custom_folders(name, sort_order, active) VALUES(?, 50, 1)", (fname,))
         con.execute("UPDATE custom_folders SET active=1 WHERE name=?", (fname,))
@@ -1170,6 +871,59 @@ def mark_tx_used(tx_id: str, method: str, user_id: int, amount: float):
 # ============================================================
 #  DAILY LIVE MARKET USDT -> BDT RATE FETCHER
 # ============================================================
+
+# ---------------------------------------------------------------------------
+# PER-PIECE STOCK (redesign): one stock_items row = one sellable piece
+# (a text block that may contain a link + a Gmail + a password together).
+# Each piece sells ONCE, never resold.
+# ---------------------------------------------------------------------------
+def count_unsold_stock(pid: int) -> int:
+    with db() as con:
+        row = con.execute(
+            "SELECT COUNT(*) AS c FROM stock_items WHERE product_id=? AND sold=0", (pid,)
+        ).fetchone()
+    return int(row["c"]) if row else 0
+
+
+def add_stock_pieces(pid: int, pieces) -> int:
+    """Add one stock row per piece (bulk paste: one line = one piece)."""
+    pieces = [p.strip() for p in pieces if (p or "").strip()]
+    if not pieces:
+        return 0
+    with db() as con:
+        con.executemany(
+            "INSERT INTO stock_items(product_id, content, sold) VALUES(?,?,0)",
+            [(pid, p) for p in pieces],
+        )
+        con.commit()
+    refresh_stock_count(pid)
+    return len(pieces)
+
+
+def pop_stock_pieces(pid: int, qty: int):
+    """Take the qty oldest unsold pieces and mark them sold. None if not enough."""
+    with db() as con:
+        rows = con.execute(
+            "SELECT id, content FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT ?",
+            (pid, qty),
+        ).fetchall()
+        if len(rows) < qty:
+            return None
+        ids = [r["id"] for r in rows]
+        con.executemany("UPDATE stock_items SET sold=1 WHERE id=?", [(i,) for i in ids])
+        con.commit()
+    refresh_stock_count(pid)
+    return [r["content"] for r in rows]
+
+
+def refresh_stock_count(pid: int):
+    """Keep products.stock_int in sync with the unsold-piece count."""
+    n = count_unsold_stock(pid)
+    with db() as con:
+        con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (n, str(n), pid))
+        con.commit()
+    supabase_sync_row_by_pk("products", "id", pid)
+
 def get_live_usdt_bdt_rate(force_refresh=False):
     manual_str = get_setting("manual_usdt_bdt_rate", "0").strip()
     try:
@@ -1242,7 +996,7 @@ def verify_trc20_transaction(txid: str, expected_wallet: str, min_timestamp_ms: 
     if len(txid) < 20:
         return False, 0.0, "Invalid TRC20 Transaction Hash (TxID)."
     if is_tx_used(txid):
-        return False, 0.0, "❌ This Transaction ID has already been used!"
+        return False, 0.0, "𓏴 This Transaction ID has already been used!"
 
     url = f"https://apilist.tronscanapi.com/api/transaction-info?hash={urllib.parse.quote(txid)}"
     try:
@@ -1253,15 +1007,15 @@ def verify_trc20_transaction(txid: str, expected_wallet: str, min_timestamp_ms: 
         return False, 0.0, f"Blockchain network error: {e}"
 
     if not isinstance(data, dict) or not data.get("hash"):
-        return False, 0.0, "❌ Transaction not found on TRON network. Wait 1 minute and try again."
+        return False, 0.0, "𓏴 Transaction not found on TRON network. Wait 1 minute and try again."
     if not data.get("confirmed", False):
-        return False, 0.0, "⏳ Transaction is still confirming on TRON blockchain. Try again in 30s."
+        return False, 0.0, "𖣘 Transaction is still confirming on TRON blockchain. Try again in 30s."
     if data.get("contractRet", "") != "SUCCESS":
-        return False, 0.0, f"❌ Transaction failed ({data.get('contractRet')})."
+        return False, 0.0, f"𓏴 Transaction failed ({data.get('contractRet')})."
 
     tx_ts = int(data.get("timestamp") or 0)
     if min_timestamp_ms > 0 and tx_ts > 0 and tx_ts < (min_timestamp_ms - 600_000):
-        return False, 0.0, "❌ This transaction is older than your current deposit request."
+        return False, 0.0, "𓏴 This transaction is older than your current deposit request."
 
     matched_amount = 0.0
     for tr in (data.get("trc20TransferInfo") or []):
@@ -1270,7 +1024,7 @@ def verify_trc20_transaction(txid: str, expected_wallet: str, min_timestamp_ms: 
             matched_amount += float(tr.get("amount_str") or 0) / (10 ** decimals)
 
     if matched_amount <= 0:
-        return False, 0.0, f"❌ No USDT (TRC20) transfer found to <code>{safe_html(expected_wallet)}</code>."
+        return False, 0.0, f"𓏴 No USDT (TRC20) transfer found to <code>{safe_html(expected_wallet)}</code>."
     return True, round(matched_amount, 4), "Verified on TRON Blockchain"
 
 def verify_binance_pay_transaction(order_or_tx_id: str, min_timestamp_ms: int = 0):
@@ -1281,7 +1035,7 @@ def verify_binance_pay_transaction(order_or_tx_id: str, min_timestamp_ms: int = 
     if not api_key or not api_secret:
         return False, False, 0.0, "Binance API Key not configured."
     if is_tx_used(tx_ref):
-        return True, False, 0.0, "❌ This Binance Order/Transaction ID has already been used!"
+        return True, False, 0.0, "𓏴 This Binance Order/Transaction ID has already been used!"
 
     try:
         ts_ms = int(time.time() * 1000)
@@ -1300,9 +1054,9 @@ def verify_binance_pay_transaction(order_or_tx_id: str, min_timestamp_ms: int = 
             rec_ts = int(rec.get("transactionTime") or 0)
             if (tx_ref == oid or tx_ref == tid) and currency == "USDT" and amt > 0:
                 if min_timestamp_ms > 0 and rec_ts > 0 and rec_ts < (min_timestamp_ms - 600_000):
-                    return True, False, 0.0, "❌ This Binance payment is older than your deposit session."
+                    return True, False, 0.0, "𓏴 This Binance payment is older than your deposit session."
                 return True, True, round(amt, 4), "Verified via Binance Pay API"
-        return True, False, 0.0, "❌ Matching incoming USDT payment not found on Binance Pay yet."
+        return True, False, 0.0, "𓏴 Matching incoming USDT payment not found on Binance Pay yet."
     except Exception as e:
         return True, False, 0.0, f"Binance API error: {e}"
 
@@ -1403,13 +1157,13 @@ def parse_stock_int(val) -> int:
 
 def send_stock_alert_to_channel(pid: int, title: str, added_qty: int, current_stock: int, sell_price: float):
     text = (
-        f"🛒 <b>{safe_html(clean_product_title(title))}</b>\n"
-        f"➕ <b>Added:</b> <code>{added_qty}</code>\n"
-        f"📦 <b>Current stock:</b> <code>{current_stock}</code>\n"
-        f"💵 <b>Price:</b> <code>${sell_price:.2f}</code>"
+        f"✿ <b>{safe_html(clean_product_title(title))}</b>\n"
+        f"✙ <b>Added:</b> <code>{added_qty}</code>\n"
+        f"✿ <b>Current stock:</b> <code>{current_stock}</code>\n"
+        f"🃜 <b>Price:</b> <code>${sell_price:.2f}</code>"
     )
     kb = types.InlineKeyboardMarkup()
-    kb.add(make_stock_button("🛒 BUY NOW", current_stock > 0, url=get_buy_deeplink(pid)))
+    kb.add(make_stock_button("✿ BUY NOW", current_stock > 0, url=get_buy_deeplink(pid)))
     try:
         bot.send_message(STOCK_CHANNEL_ID, text, reply_markup=kb, parse_mode="HTML")
     except Exception as e:
@@ -1419,27 +1173,27 @@ def send_purchase_alert_to_channel(pid: int, buyer_name: str, buyer_username: st
     masked = mask_buyer_name(buyer_name, buyer_username)
     c_title = clean_product_title(product_title)
     text = (
-        "🎉 <b>New Purchase!</b>\n\n"
+        "✮ <b>New Purchase!</b>\n\n"
         f"User <b>{safe_html(masked)}</b> just bought <b>{qty}× {safe_html(c_title)}।</b>"
     )
     kb = types.InlineKeyboardMarkup()
-    kb.add(make_stock_button("🛒 BUY NOW", remaining_stock > 0, url=get_buy_deeplink(pid)))
+    kb.add(make_stock_button("✿ BUY NOW", remaining_stock > 0, url=get_buy_deeplink(pid)))
     try:
         bot.send_message(PURCHASE_CHANNEL_ID, text, reply_markup=kb, parse_mode="HTML")
     except Exception as e:
         log.warning(f"Purchase alert failed: {e}")
 
 def build_api_description(item: dict) -> str:
-    parts = [f"📦 <b>{safe_html(clean_product_title(item.get('name') or item.get('title') or 'Product'))}</b>\n━━━━━━━━━━━━━━━━━━━━"]
+    parts = [f"✿ <b>{safe_html(clean_product_title(item.get('name') or item.get('title') or 'Product'))}</b>\n━━━━━━━━━━━━━━━━━━━━"]
     desc = item.get("description") or item.get("short_description") or item.get("details") or ""
     if desc:
-        parts.append(f"\n📝 {safe_html(str(desc).strip())}")
-    for extra_key, label in (("warranty", "🛡️ Warranty"), ("delivery_type", "⚡ Delivery"), ("instructions", "📌 Instructions"), ("region", "🌍 Region")):
+        parts.append(f"\n✄ {safe_html(str(desc).strip())}")
+    for extra_key, label in (("warranty", "ⓘ Warranty"), ("delivery_type", "𖣘 Delivery"), ("instructions", "✪ Instructions"), ("region", " Region")):
         val = item.get(extra_key)
         if val:
             parts.append(f"\n{label}: {safe_html(str(val).strip())}")
     if not desc:
-        parts.append("\n⚡ <b>Delivery:</b> Instant Automatic API Delivery")
+        parts.append("\n𖣘 <b>Delivery:</b> Instant Automatic API Delivery")
     return "\n".join(parts)
 
 def sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True):
@@ -1503,7 +1257,7 @@ def sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True):
                     con.execute("INSERT OR IGNORE INTO custom_folders(name, sort_order, active) VALUES(?, 50, 1)", (folder_to_keep,))
 
                 # Keep admin-edited description if existing already has custom text; otherwise pull from API
-                info_txt = existing["info_text"] if (existing["info_text"] and "📝" in existing["info_text"]) else build_api_description(item)
+                info_txt = existing["info_text"] if (existing["info_text"] and "✄" in existing["info_text"]) else build_api_description(item)
 
                 con.execute(
                     "UPDATE products SET price=?, api_base_price=?, api_variant_id=?, stock_display=?, stock_int=?, category_raw=?, info_text=?, active=1 WHERE id=?",
@@ -1613,28 +1367,17 @@ def fulfill_order_via_api(order_row):
 #  LANGUAGE SELECTION & MANDATORY 2-CHANNEL FORCE JOIN
 # ============================================================
 def language_select_kb():
+    # Only two languages (redesign spec): Bangla or English.
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        types.InlineKeyboardButton("🇧🇩 বাংলা (Bangla)", callback_data="setlang:bn"),
-        types.InlineKeyboardButton("🇬🇧 English", callback_data="setlang:en"),
-        types.InlineKeyboardButton("🇮🇳 हिन्दी (Hindi)", callback_data="setlang:hi"),
-        types.InlineKeyboardButton("🇲🇾 Bahasa Melayu", callback_data="setlang:ms"),
-        types.InlineKeyboardButton("🇸🇦 العربية (Arabic)", callback_data="setlang:ar"),
-        types.InlineKeyboardButton("🇵🇰 اردو (Pakistan)", callback_data="setlang:ur"),
+        ibtn("বাংলা", callback_data="setlang:bn"),
+        ibtn("English", callback_data="setlang:en"),
     )
     return kb
 
 def send_language_picker(chat_id, edit_msg_id=None):
-    text = (
-        "🌐 <b>Select Your Language / আপনার ভাষা নির্বাচন করুন</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "🇧🇩 অনুগ্রহ করে আপনার ভাষা সিলেক্ট করুন\n"
-        "🇬🇧 Please select your preferred language\n"
-        "🇮🇳 कृपया अपनी भाषा चुनें\n"
-        "🇲🇾 Sila pilih bahasa anda\n"
-        "🇸🇦 يرجى اختيار لغتك\n"
-        "🇵🇰 براہ کرم اپنی زبان منتخب کریں"
-    )
+    # /start always asks this first (redesign spec).
+    text = t(0, "lang_pick")
     if edit_msg_id:
         try:
             bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=language_select_kb(), parse_mode="HTML")
@@ -1657,9 +1400,9 @@ def check_join(user_id: int) -> bool:
 def force_join_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        types.InlineKeyboardButton(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL),
-        types.InlineKeyboardButton(t(user_id, "btn_join_ch2"), url=CHANNEL_2_URL),
-        StyledInlineButton(t(user_id, "btn_verify"), style="success", callback_data="verify"),
+        ibtn(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL),
+        ibtn(t(user_id, "btn_join_ch2"), url=CHANNEL_2_URL),
+        sbtn(t(user_id, "btn_verify"), style="success", callback_data="verify"),
     )
     return kb
 
@@ -1687,38 +1430,37 @@ def require_verified_call(call) -> bool:
 #  LOCALIZED MENUS & FULL GREEN / FULL RED PRODUCT BUTTONS
 # ============================================================
 def reply_menu_kb(user_id: int):
+    # Same buttons as the inline home menu (spec): 2x2 grid + Live Chat full-width.
     kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     kb.add(
-        types.KeyboardButton(t(user_id, "btn_shop")),
-        types.KeyboardButton(t(user_id, "btn_orders")),
-        types.KeyboardButton(t(user_id, "btn_wallet")),
-        types.KeyboardButton(t(user_id, "btn_chat")),
-        types.KeyboardButton(t(user_id, "btn_support")),
-        types.KeyboardButton(t(user_id, "btn_lang")),
-        types.KeyboardButton(t(user_id, "btn_about")),
+        kbtn(t(user_id, "btn_shop")),
+        kbtn(t(user_id, "btn_wallet")),
+        kbtn(t(user_id, "btn_add_bal")),
+        kbtn(t(user_id, "btn_orders")),
     )
+    kb.add(kbtn(t(user_id, "btn_chat")))
     return kb
 
 def main_menu_kb(user_id: int):
+    # 2x2 grid: Shop / Wallet / Add Balance / My Orders, Live Chat full-width below (screenshot).
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        StyledInlineButton(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
-        types.InlineKeyboardButton(t(user_id, "btn_wallet"), callback_data="my_balance"),
-        types.InlineKeyboardButton(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
-        types.InlineKeyboardButton(t(user_id, "btn_orders"), callback_data="orders"),
-        types.InlineKeyboardButton(t(user_id, "btn_chat"), callback_data="live_chat"),
-        types.InlineKeyboardButton(t(user_id, "btn_lang"), callback_data="choose_lang"),
-        types.InlineKeyboardButton(t(user_id, "btn_support"), url=f"https://t.me/{SUPPORT.lstrip('@')}"),
-        types.InlineKeyboardButton(t(user_id, "btn_about"), callback_data="about"),
+        sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
+        ibtn(t(user_id, "btn_wallet"), callback_data="my_balance"),
+        ibtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
+        ibtn(t(user_id, "btn_orders"), callback_data="orders"),
     )
+    kb.add(ibtn(t(user_id, "btn_chat"), callback_data="live_chat"))
     return kb
 
 def main_menu_text(user):
     bal = get_user_balance(user.id)
     rate, _ = get_live_usdt_bdt_rate()
+    raw_name = user.first_name or "Friend"
+    disp_name = safe_html(fancy(raw_name)) if (get_user_lang(user.id) or "en") == "en" else safe_html(raw_name)
     return t(
         user.id, "main_menu",
-        name=safe_html(user.first_name or "Friend"),
+        name=disp_name,
         total_u=user_count(),
         uid=user.id,
         bal=bal,
@@ -1729,6 +1471,11 @@ def make_product_list_button(p) -> StyledInlineButton:
     """Full Green button when in stock, Full Red button when out of stock — NO color emojis."""
     c_title = clean_product_title(p["title"])
     price_val = float(p["price"]) if p["price"] is not None else 0.0
+    dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+    if dtype == "manual":
+        # Manual products need no stock — always buyable.
+        label = f"{c_title} | ${price_val:.2f} | Manual"
+        return make_stock_button(label, in_stock=True, callback_data=f"prod:{p['id']}:1")
     stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
     in_stock = stk > 0
     if in_stock:
@@ -1745,9 +1492,9 @@ def folders_kb(user_id: int):
     folder_names_with_prods = set()
     home_products = []
     for p in products:
-        stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-        if oos_mode == "hide" and stk <= 0:
+        if oos_mode == "hide" and not product_in_stock(p):
             continue
+        stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
         if "is_home" in p.keys() and p["is_home"] == 1:
             home_products.append(p)
         else:
@@ -1765,7 +1512,7 @@ def folders_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=2)
     pair = []
     for idx, f_row in enumerate(ordered_folders):
-        btn = types.InlineKeyboardButton(f"{f_row['name']}", callback_data=f"cat:{f_row['id']}")
+        btn = ibtn(f"{f_row['name']}", callback_data=f"cat:{f_row['id']}")
         if idx == len(ordered_folders) - 1 and len(pair) == 0:
             kb.row(btn)
         else:
@@ -1780,15 +1527,15 @@ def folders_kb(user_id: int):
         kb.row(make_product_list_button(hp))
 
     kb.row(
-        types.InlineKeyboardButton(t(user_id, "btn_wallet"), callback_data="my_balance"),
-        types.InlineKeyboardButton(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
+        ibtn(t(user_id, "btn_wallet"), callback_data="my_balance"),
+        ibtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu"),
     )
-    kb.row(types.InlineKeyboardButton(t(user_id, "btn_back_main"), callback_data="main"))
+    kb.row(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
     return kb
 
 def products_in_cat_kb(user_id: int, folder_id: int):
     f_row = get_folder_by_id(folder_id)
-    cat_name = f_row["name"] if f_row else "📦 OTHERS"
+    cat_name = f_row["name"] if f_row else "OTHERS"
     products = all_products(include_inactive=False)
     oos_mode = get_setting("out_of_stock_mode", "red")
 
@@ -1799,59 +1546,67 @@ def products_in_cat_kb(user_id: int, folder_id: int):
             continue
         p_cat = get_product_category(p["title"], p["folder_name"], p["category_raw"] if "category_raw" in p.keys() else None)
         if p_cat == cat_name:
-            stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-            if oos_mode == "hide" and stk <= 0:
+            if oos_mode == "hide" and not product_in_stock(p):
                 continue
             kb.add(make_product_list_button(p))
             count += 1
-    kb.add(types.InlineKeyboardButton(t(user_id, "btn_back_cats"), callback_data="shop_folders"))
-    kb.add(types.InlineKeyboardButton(t(user_id, "btn_back_main"), callback_data="main"))
+    kb.add(ibtn(t(user_id, "btn_back_cats"), callback_data="shop_folders"))
+    kb.add(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
     return kb, cat_name, count
 
 def product_detail_kb(user_id: int, pid, qty=1, stk=1):
     qty = max(1, int(qty))
     kb = types.InlineKeyboardMarkup(row_width=5)
     kb.row(
-        types.InlineKeyboardButton("➖", callback_data=f"qty:{pid}:{max(1, qty - 1)}"),
-        types.InlineKeyboardButton(f"Qty: {qty}", callback_data=f"qty:{pid}:{qty}"),
-        types.InlineKeyboardButton("➕", callback_data=f"qty:{pid}:{qty + 1}"),
+        ibtn("-", callback_data=f"qty:{pid}:{max(1, qty - 1)}"),
+        ibtn(f"Qty: {qty}", callback_data=f"qty:{pid}:{qty}"),
+        ibtn("+", callback_data=f"qty:{pid}:{qty + 1}"),
     )
     kb.row(
-        types.InlineKeyboardButton("1x", callback_data=f"qty:{pid}:1"),
-        types.InlineKeyboardButton("2x", callback_data=f"qty:{pid}:2"),
-        types.InlineKeyboardButton("3x", callback_data=f"qty:{pid}:3"),
-        types.InlineKeyboardButton("5x", callback_data=f"qty:{pid}:5"),
-        types.InlineKeyboardButton("10x", callback_data=f"qty:{pid}:10"),
+        ibtn("1x", callback_data=f"qty:{pid}:1"),
+        ibtn("2x", callback_data=f"qty:{pid}:2"),
+        ibtn("3x", callback_data=f"qty:{pid}:3"),
+        ibtn("5x", callback_data=f"qty:{pid}:5"),
+        ibtn("10x", callback_data=f"qty:{pid}:10"),
     )
     if stk > 0:
         kb.row(make_stock_button(t(user_id, "buy_btn", qty=qty), True, callback_data=f"buy_bal:{pid}:{qty}"))
     else:
         kb.row(make_stock_button(t(user_id, "oos_btn"), False, callback_data=f"oos_alert:{pid}"))
 
-    kb.row(types.InlineKeyboardButton(t(user_id, "ask_admin"), callback_data=f"req_prod:{pid}"))
-    kb.row(types.InlineKeyboardButton(t(user_id, "btn_back_shop"), callback_data="shop_folders"))
+    kb.row(ibtn(t(user_id, "ask_admin"), callback_data=f"req_prod:{pid}"))
+    kb.row(ibtn(t(user_id, "btn_back_shop"), callback_data="shop_folders"))
     return kb
 
 def render_product_page(chat_id, user_id, pid, qty=1, edit_msg_id=None):
     p = get_product(pid)
     if not p or not p["active"]:
-        return bot.send_message(chat_id, "❌ Product not found or unavailable!")
+        return bot.send_message(chat_id, "𓏴 Product not found or unavailable!")
 
     qty = max(1, min(999, int(qty)))
     unit_price = float(p["price"]) if p["price"] is not None else 0.0
     total_price = round(unit_price * qty, 2)
     bal = get_user_balance(user_id)
-    stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-    stock_badge = t(user_id, "stock_in", stk=stk) if stk > 0 else t(user_id, "stock_out")
+    dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+    if dtype == "manual":
+        # Manual products are always buyable — no stock to check.
+        stk = 1
+        stock_badge = t(user_id, "stock_manual")
+    else:
+        if p["api_product_id"]:
+            stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
+        else:
+            stk = count_unsold_stock(pid)
+        stock_badge = t(user_id, "stock_in", stk=stk) if stk > 0 else t(user_id, "stock_out")
 
     cleaned_info = clean_product_info(p["info_text"])
     footer = (
         f"\n\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"📦 <b>Status:</b> {stock_badge}\n"
-        f"🏷️ <b>{t(user_id, 'unit_price')}:</b> <code>${unit_price:.2f} USDT</code>\n"
-        f"🔢 <b>{t(user_id, 'qty_lbl')}:</b> <code>{qty}x</code>\n"
-        f"💵 <b>{t(user_id, 'total_price')}:</b> <code>${total_price:.2f} USDT</code>\n"
-        f"💰 <b>{t(user_id, 'your_bal')}:</b> <code>${bal:.2f} USDT</code>\n\n"
+        f"✿ <b>Status:</b> {stock_badge}\n"
+        f"🃜 <b>{t(user_id, 'unit_price')}:</b> <code>${unit_price:.2f} USDT</code>\n"
+        f"⚝ <b>{t(user_id, 'qty_lbl')}:</b> <code>{qty}x</code>\n"
+        f"🃜 <b>{t(user_id, 'total_price')}:</b> <code>${total_price:.2f} USDT</code>\n"
+        f"🃜 <b>{t(user_id, 'your_bal')}:</b> <code>${bal:.2f} USDT</code>\n\n"
         f"{t(user_id, 'buy_tip')}"
     )
     full_text = cleaned_info + footer
@@ -1881,27 +1636,12 @@ def cmd_start(message):
         except Exception:
             buy_pid = None
 
-    if not get_user_lang(message.from_user.id):
-        if buy_pid:
-            set_user_session(message.from_user.id, "pending_deeplink_buy", {"pid": buy_pid})
-        return send_language_picker(message.chat.id)
-
-    if not check_join(message.from_user.id):
-        set_verified(message.from_user.id, 0)
-        if buy_pid:
-            set_user_session(message.from_user.id, "pending_deeplink_buy", {"pid": buy_pid})
-        return send_force_join(message.chat.id, message.from_user.id)
-
-    set_verified(message.from_user.id, 1)
-    try:
-        bot.send_message(message.chat.id, "✨ <b>NEXORA AI Store</b>", reply_markup=reply_menu_kb(message.from_user.id))
-    except Exception:
-        pass
-
+    # /start ALWAYS asks the language first (redesign spec).
+    # cb_set_lang does the join check + menu after the user picks.
     if buy_pid:
-        return render_product_page(message.chat.id, message.from_user.id, buy_pid, qty=1)
+        set_user_session(message.from_user.id, "pending_deeplink_buy", {"pid": buy_pid})
+    return send_language_picker(message.chat.id)
 
-    bot.send_message(message.chat.id, main_menu_text(message.from_user), reply_markup=main_menu_kb(message.from_user.id))
 
 @bot.callback_query_handler(func=lambda c: c.data == "choose_lang")
 def cb_choose_lang(call):
@@ -1944,14 +1684,14 @@ def cmd_admin(message):
     bot.clear_step_handler_by_chat_id(message.chat.id)
     clear_user_session(message.from_user.id)
     if message.from_user.id != ADMIN_ID:
-        return bot.reply_to(message, "❌ You are not authorized.")
+        return bot.reply_to(message, "𓏴 You are not authorized.")
     show_admin_panel(message.chat.id)
 
 @bot.message_handler(commands=["cancel"])
 def cmd_cancel(message):
     bot.clear_step_handler_by_chat_id(message.chat.id)
     clear_user_session(message.from_user.id)
-    bot.reply_to(message, "❌ Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+    bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
 
 def ensure_user_ready_msg(message) -> bool:
     save_user(message.from_user)
@@ -1982,6 +1722,9 @@ def handle_bottom_reply_buttons(message):
         bot.send_message(message.chat.id, t(uid, "shop_header"), reply_markup=folders_kb(uid))
     elif act == "wallet":
         show_wallet_view(message.chat.id, message.from_user)
+    elif act == "deposit":
+        rate, src = get_live_usdt_bdt_rate(force_refresh=True)
+        bot.send_message(message.chat.id, t(uid, "dep_menu", rate=rate, src=safe_html(src)), reply_markup=deposit_menu_kb(uid, rate), parse_mode="HTML")
     elif act == "orders":
         show_user_orders_view(message.chat.id, uid)
     elif act == "chat":
@@ -1989,14 +1732,14 @@ def handle_bottom_reply_buttons(message):
     elif act == "support":
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            types.InlineKeyboardButton(t(uid, "btn_chat"), callback_data="live_chat"),
-            types.InlineKeyboardButton(f"👤 {SUPPORT}", url=f"https://t.me/{SUPPORT.lstrip('@')}"),
-            types.InlineKeyboardButton(t(uid, "btn_back_main"), callback_data="main"),
+            ibtn(t(uid, "btn_chat"), callback_data="live_chat"),
+            ibtn(f"✮ {SUPPORT}", url=f"https://t.me/{SUPPORT.lstrip('@')}"),
+            ibtn(t(uid, "btn_back_main"), callback_data="main"),
         )
         bot.send_message(message.chat.id, t(uid, "support_msg"), reply_markup=kb)
     elif act == "about":
         kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton(t(uid, "btn_back_main"), callback_data="main"))
+        kb.add(ibtn(t(uid, "btn_back_main"), callback_data="main"))
         bot.send_message(message.chat.id, t(uid, "about_msg"), reply_markup=kb)
 
 @bot.callback_query_handler(func=lambda c: c.data == "verify")
@@ -2075,10 +1818,10 @@ def show_wallet_view(chat_id, user, edit_msg_id=None):
     text = t(uid, "wallet_view", name=safe_html(user.first_name), uid=uid, bal=bal, orders_cnt=orders_cnt, rate=rate)
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        StyledInlineButton(t(uid, "btn_add_bal"), style="success", callback_data="deposit_menu"),
-        types.InlineKeyboardButton(t(uid, "btn_shop"), callback_data="shop_folders"),
-        types.InlineKeyboardButton(t(uid, "btn_orders"), callback_data="orders"),
-        types.InlineKeyboardButton(t(uid, "btn_back_main"), callback_data="main"),
+        sbtn(t(uid, "btn_add_bal"), style="success", callback_data="deposit_menu"),
+        ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
+        ibtn(t(uid, "btn_orders"), callback_data="orders"),
+        ibtn(t(uid, "btn_back_main"), callback_data="main"),
     )
     if edit_msg_id:
         try:
@@ -2107,14 +1850,9 @@ def cb_deposit_menu(call):
     uid = call.from_user.id
     rate, src = get_live_usdt_bdt_rate(force_refresh=True)
 
-    kb = types.InlineKeyboardMarkup(row_width=1)
-    kb.add(
-        StyledInlineButton("💎 USDT (TRC20) — Auto Verified", style="success", callback_data="dep_method:trc20"),
-        types.InlineKeyboardButton("🟡 Binance Pay / UID — Auto/Fast Verify", callback_data="dep_method:binance"),
-        types.InlineKeyboardButton(f"📱 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash"),
-        types.InlineKeyboardButton(f"📱 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad"),
-        types.InlineKeyboardButton(t(uid, "btn_back_wallet"), callback_data="my_balance"),
-    )
+    # Deposit menu: ONLY bKash + Nagad (redesign spec). TRC20/Binance flows
+    # stay in the code as dead branches but are no longer offered.
+    kb = deposit_menu_kb(uid, rate)
     text = t(uid, "dep_menu", rate=rate, src=safe_html(src))
     try:
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
@@ -2133,20 +1871,20 @@ def cb_dep_method(call):
         wallet = get_setting("trc20_wallet", "").strip()
         if not wallet:
             kb = types.InlineKeyboardMarkup()
-            kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="deposit_menu"))
-            return bot.edit_message_text(f"⚠️ TRC20 Wallet not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(ibtn(" Back", callback_data="deposit_menu"))
+            return bot.edit_message_text(f"✪ TRC20 Wallet not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
         start_ms = int(time.time() * 1000)
         set_user_session(uid, "dep_trc20_tx", {"wallet": wallet, "start_ms": start_ms})
         kb = types.InlineKeyboardMarkup()
-        kb.add(StyledInlineButton(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+        kb.add(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
         text = (
-            "💎 <b>USDT (TRC20) — Auto Verified Deposit</b>\n"
+            "🃜 <b>USDT (TRC20) — Auto Verified Deposit</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"📌 <b>TRC20 Wallet Address:</b>\n<code>{safe_html(wallet)}</code>\n"
-            "🌐 <b>Network:</b> <code>TRON (TRC20)</code>\n\n"
-            "1️⃣ Send your desired <b>USDT (TRC20)</b> to the address above.\n"
-            "2️⃣ Paste the <b>Transaction Hash (TxID)</b> here right now.\n\n"
-            "⚡ <i>Auto-verified on TRON blockchain in seconds!</i>"
+            f"✪ <b>TRC20 Wallet Address:</b>\n<code>{safe_html(wallet)}</code>\n"
+            "✮ <b>Network:</b> <code>TRON (TRC20)</code>\n\n"
+            "1 Send your desired <b>USDT (TRC20)</b> to the address above.\n"
+            "2 Paste the <b>Transaction Hash (TxID)</b> here right now.\n\n"
+            "𖣘 <i>Auto-verified on TRON blockchain in seconds!</i>"
         )
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
@@ -2158,19 +1896,19 @@ def cb_dep_method(call):
         b_uid = get_setting("binance_uid", "").strip()
         if not b_uid:
             kb = types.InlineKeyboardMarkup()
-            kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="deposit_menu"))
-            return bot.edit_message_text(f"⚠️ Binance UID not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(ibtn(" Back", callback_data="deposit_menu"))
+            return bot.edit_message_text(f"✪ Binance UID not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
         start_ms = int(time.time() * 1000)
         set_user_session(uid, "dep_binance_tx", {"uid": b_uid, "start_ms": start_ms})
         kb = types.InlineKeyboardMarkup()
-        kb.add(StyledInlineButton(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+        kb.add(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
         text = (
-            "🟡 <b>Binance Pay / UID Deposit</b>\n"
+            "🃚 <b>Binance Pay / UID Deposit</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"🆔 <b>Binance Pay UID:</b> <code>{safe_html(b_uid)}</code>\n"
-            "💵 <b>Currency:</b> <code>USDT</code>\n\n"
-            "1️⃣ Send <b>USDT</b> to the Binance UID above.\n"
-            "2️⃣ Send your <b>Order ID / Transaction ID</b> or screenshot here."
+            f"ⓘ <b>Binance Pay UID:</b> <code>{safe_html(b_uid)}</code>\n"
+            "🃜 <b>Currency:</b> <code>USDT</code>\n\n"
+            "1 Send <b>USDT</b> to the Binance UID above.\n"
+            "2 Send your <b>Order ID / Transaction ID</b> or screenshot here."
         )
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
@@ -2186,20 +1924,30 @@ def cb_dep_method(call):
 
         kb = types.InlineKeyboardMarkup(row_width=4)
         kb.row(
-            types.InlineKeyboardButton("$1", callback_data=f"dep_qamt:{method}:1"),
-            types.InlineKeyboardButton("$2", callback_data=f"dep_qamt:{method}:2"),
-            types.InlineKeyboardButton("$5", callback_data=f"dep_qamt:{method}:5"),
-            types.InlineKeyboardButton("$10", callback_data=f"dep_qamt:{method}:10"),
+            ibtn("$1", callback_data=f"dep_qamt:{method}:1"),
+            ibtn("$2", callback_data=f"dep_qamt:{method}:2"),
+            ibtn("$5", callback_data=f"dep_qamt:{method}:5"),
+            ibtn("$10", callback_data=f"dep_qamt:{method}:10"),
         )
-        kb.row(StyledInlineButton(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
-        text = (
-            f"📱 <b>{m_title} Send Money Deposit</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"💱 <b>Daily Market USDT Rate:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
-            f"📊 <i>({safe_html(src)})</i>\n\n"
-            "💵 <b>আপনি কত ডলার ($) ডিপোজিট করতে চান?</b>\n"
-            "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>2</code>):"
-        )
+        kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+        if is_bn(uid):
+            text = (
+                f"🃜 <b>{m_title} Send Money Deposit</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"🃜 <b>আজকের মার্কেট USDT রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+                f"ⓘ <i>({safe_html(src)})</i>\n\n"
+                "🃜 <b>আপনি কত ডলার ($) ডিপোজিট করতে চান?</b>\n"
+                "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>2</code>):"
+            )
+        else:
+            text = (
+                f"🃜 <b>{m_title} Send Money Deposit</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+                f"ⓘ <i>({safe_html(src)})</i>\n\n"
+                "𝐇𝐎𝐖 𝐌𝐀𝐍𝐘 𝐃𝐎𝐋𝐋𝐀𝐑𝐒 ($) 𝐃𝐎 𝐘𝐎𝐔 𝐖𝐀𝐍𝐓 𝐓𝐎 𝐃𝐄𝐏𝐎𝐒𝐈𝐓?\n"
+                "𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐎𝐑 𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐃𝐈𝐑𝐄𝐂𝐓𝐋𝐘 (𝐄.𝐆. 𝟐):"
+            )
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
         except Exception:
@@ -2210,11 +1958,11 @@ def trc20_txid_step(message, wallet, start_ms):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         clear_user_session(message.from_user.id)
         if message.text.strip() == "/cancel":
-            return bot.reply_to(message, "❌ Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
         return handle_bottom_reply_buttons(message)
 
     txid = (message.text or "").strip()
-    wait_m = bot.reply_to(message, "⏳ <i>Checking TRON Blockchain for your TRC20 TxID...</i>")
+    wait_m = bot.reply_to(message, "𖣘 <i>Checking TRON Blockchain for your TRC20 TxID...</i>")
     ok, amt_usdt, info_msg = verify_trc20_transaction(txid, wallet, min_timestamp_ms=start_ms)
     if ok and amt_usdt > 0:
         clear_user_session(message.from_user.id)
@@ -2229,24 +1977,24 @@ def trc20_txid_step(message, wallet, start_ms):
         supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
         new_bal = add_user_balance(message.from_user.id, amt_usdt)
         bot.edit_message_text(
-            f"✅ <b>TRC20 Deposit Auto-Verified!</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-            f"💵 <b>Credited:</b> <code>+${amt_usdt:.2f} USDT</code>\n"
-            f"💰 <b>New Balance:</b> <code>${new_bal:.2f} USDT</code>",
+            f"✪ <b>TRC20 Deposit Auto-Verified!</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"🃜 <b>Credited:</b> <code>+${amt_usdt:.2f} USDT</code>\n"
+            f"🃜 <b>New Balance:</b> <code>${new_bal:.2f} USDT</code>",
             wait_m.chat.id, wait_m.message_id, reply_markup=main_menu_kb(message.from_user.id), parse_mode="HTML"
         )
         try:
-            bot.send_message(ADMIN_ID, f"⚡ <b>TRC20 Auto-Verified!</b>\n👤 {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>) | +${amt_usdt:.2f} USDT")
+            bot.send_message(ADMIN_ID, f"𖣘 <b>TRC20 Auto-Verified!</b>\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>) | +${amt_usdt:.2f} USDT")
         except Exception:
             pass
     else:
-        bot.edit_message_text(f"{info_msg}\n\n👉 Send a valid <b>TRC20 TxID</b> or /cancel:", wait_m.chat.id, wait_m.message_id, parse_mode="HTML")
+        bot.edit_message_text(f"{info_msg}\n\n Send a valid <b>TRC20 TxID</b> or /cancel:", wait_m.chat.id, wait_m.message_id, parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(message.chat.id, trc20_txid_step, wallet, start_ms)
 
 def binance_tx_step(message, b_uid, start_ms):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         clear_user_session(message.from_user.id)
         if message.text.strip() == "/cancel":
-            return bot.reply_to(message, "❌ Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
         return handle_bottom_reply_buttons(message)
 
     tx_ref = (message.text or message.caption or "").strip()
@@ -2269,7 +2017,7 @@ def binance_tx_step(message, b_uid, start_ms):
                 new_bal = add_user_balance(message.from_user.id, amt_usdt)
                 bot.reply_to(
                     message,
-                    f"✅ <b>Binance Pay Auto-Verified!</b>\n💵 +${amt_usdt:.2f} USDT | 💰 Balance: ${new_bal:.2f} USDT",
+                    f"✪ <b>Binance Pay Auto-Verified!</b>\n🃜 +${amt_usdt:.2f} USDT | 🃜 Balance: ${new_bal:.2f} USDT",
                     reply_markup=main_menu_kb(message.from_user.id)
                 )
                 return
@@ -2287,14 +2035,14 @@ def binance_tx_step(message, b_uid, start_ms):
         con.commit()
     supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
 
-    bot.reply_to(message, f"✅ <b>Binance Deposit Submitted (#DEP{dep_id})</b>\n⏳ Admin will verify shortly.", reply_markup=main_menu_kb(message.from_user.id))
+    bot.reply_to(message, f"✪ <b>Binance Deposit Submitted (#DEP{dep_id})</b>\n𖣘 Admin will verify shortly.", reply_markup=main_menu_kb(message.from_user.id))
     adm_kb = types.InlineKeyboardMarkup(row_width=2)
     adm_kb.add(
-        StyledInlineButton("✏️ Enter USDT & Approve", style="success", callback_data=f"adm_dep_edit:{dep_id}"),
-        StyledInlineButton("❌ Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
-        types.InlineKeyboardButton("💬 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
+        sbtn("✄ Enter USDT & Approve", style="success", callback_data=f"adm_dep_edit:{dep_id}"),
+        sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
+        ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
     )
-    cap = f"🟡 <b>New Binance UID Deposit (#DEP{dep_id})</b>\n👤 {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\n🆔 Ref: <code>{safe_html(tx_ref or 'Screenshot')}</code>"
+    cap = f"🃚 <b>New Binance UID Deposit (#DEP{dep_id})</b>\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\nⓘ Ref: <code>{safe_html(tx_ref or 'Screenshot')}</code>"
     try:
         if file_id and message.photo:
             bot.send_photo(ADMIN_ID, file_id, caption=cap, reply_markup=adm_kb)
@@ -2316,14 +2064,14 @@ def bd_deposit_usdt_step(message, method, rate, number):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         clear_user_session(message.from_user.id)
         if message.text.strip() == "/cancel":
-            return bot.reply_to(message, "❌ Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
         return handle_bottom_reply_buttons(message)
     try:
         usdt_amt = round(float((message.text or "").strip()), 2)
         if usdt_amt <= 0:
             raise ValueError()
     except Exception:
-        bot.reply_to(message, "❌ Invalid number (e.g. <code>2</code>) or /cancel:")
+        bot.reply_to(message, "𓏴 Invalid number (e.g. <code>2</code>) or /cancel:")
         return bot.register_next_step_handler_by_chat_id(message.chat.id, bd_deposit_usdt_step, method, rate, number)
 
     show_bd_send_money_instruction(message.chat.id, message.from_user.id, method, usdt_amt, rate, number)
@@ -2334,19 +2082,32 @@ def show_bd_send_money_instruction(chat_id, user_id, method, usdt_amt: float, ra
     set_user_session(user_id, "dep_bd_proof", {"method": m_title, "usdt_amt": usdt_amt, "bdt_total": bdt_total, "rate": rate})
 
     kb = types.InlineKeyboardMarkup()
-    kb.add(StyledInlineButton(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    kb.add(sbtn(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
 
-    text = (
-        f"📱 <b>{m_title} Send Money — পেমেন্ট নির্দেশনা</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"💵 <b>আপনার ডিপোজিট:</b> <code>${usdt_amt:.2f} USDT</code>\n"
-        f"💱 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
-        f"🇧🇩 <b>মোট সেন্ড মানি করতে হবে:</b> <code>৳{bdt_total:.2f} টাকা</code>\n\n"
-        f"📲 <b>{m_title} Personal Number:</b> <code>{safe_html(number)}</code>\n"
-        "📌 <b>পেমেন্টের ধরন:</b> অবশ্যই <b>Send Money</b> করতে হবে!\n\n"
-        f"⚠️ <b>বিকাশ/নগদে ডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।</b>\n\n"
-        "📸 টাকা Send Money করে পেমেন্টের <b>Screenshot (Photo)</b> অথবা <b>TrxID</b> এখানে পাঠান:"
-    )
+    if is_bn(user_id):
+        text = (
+            f"🃜 <b>{m_title} Send Money — পেমেন্ট নির্দেশনা</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আপনার ডিপোজিট:</b> <code>${usdt_amt:.2f} USDT</code>\n"
+            f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"🃜 <b>মোট সেন্ড মানি করতে হবে:</b> <code>৳{bdt_total:.2f} টাকা</code>\n\n"
+            f"🃜 <b>{m_title} Personal Number:</b> <code>{safe_html(number)}</code>\n"
+            "✪ <b>পেমেন্টের ধরন:</b> অবশ্যই <b>Send Money</b> করতে হবে!\n\n"
+            f"✪ <b>বিকাশ/নগদে ডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।</b>\n\n"
+            "✮ টাকা Send Money করে পেমেন্টের <b>Screenshot (Photo)</b> অথবা <b>TrxID</b> এখানে পাঠান:"
+        )
+    else:
+        text = (
+            f"🃜 <b>{m_title} Send Money — Payment Instructions</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐘𝐎𝐔𝐑 𝐃𝐄𝐏𝐎𝐒𝐈𝐓:</b> <code>${usdt_amt:.2f} USDT</code>\n"
+            f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"🃜 <b>𝐓𝐎𝐓𝐀𝐋 𝐓𝐎 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘:</b> <code>৳{bdt_total:.2f} BDT</code>\n\n"
+            f"🃜 <b>{m_title} Personal Number:</b> <code>{safe_html(number)}</code>\n"
+            "✪ <b>𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐓𝐘𝐏𝐄:</b> <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b> only!\n\n"
+            f"✪ <b>𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.</b>\n\n"
+            "✮ After sending the money, send your payment <b>Screenshot (Photo)</b> or <b>TrxID</b> here:"
+        )
     if edit_msg_id:
         try:
             bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb, parse_mode="HTML")
@@ -2377,24 +2138,23 @@ def process_bd_deposit_proof(message, m_title, usdt_amt, bdt_total, rate):
 
     bot.reply_to(
         message,
-        f"✅ <b>{m_title} Deposit Submitted! (#DEP{dep_id})</b>\n"
-        f"💵 <b>USDT:</b> <code>${usdt_amt:.2f}</code> | 🇧🇩 <code>৳{bdt_total:.2f}</code>\n"
-        f"⏳ Admin will approve shortly. Any issue: {SUPPORT}",
-        reply_markup=main_menu_kb(message.from_user.id)
+        t(message.from_user.id, "deposit_submitted", dep_id=dep_id, amt=usdt_amt, bdt=bdt_total),
+        reply_markup=main_menu_kb(message.from_user.id),
+        parse_mode="HTML",
     )
 
     adm_kb = types.InlineKeyboardMarkup(row_width=2)
     adm_kb.add(
-        StyledInlineButton(f"✅ Approve (${usdt_amt:.2f} USDT)", style="success", callback_data=f"adm_dep_ok:{dep_id}"),
-        types.InlineKeyboardButton("✏️ Edit USDT & Approve", callback_data=f"adm_dep_edit:{dep_id}"),
-        StyledInlineButton("❌ Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
-        types.InlineKeyboardButton("💬 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
+        sbtn(f"✪ Approve (${usdt_amt:.2f} USDT)", style="success", callback_data=f"adm_dep_ok:{dep_id}"),
+        ibtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{dep_id}"),
+        sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
+        ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}"),
     )
     cap = (
-        f"🔔 <b>New {m_title} Send Money (#DEP{dep_id})</b>\n"
-        f"👤 {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\n"
-        f"💵 <b>USDT:</b> <code>${usdt_amt:.2f}</code> | 🇧🇩 <b>Expected BDT:</b> <code>৳{bdt_total:.2f}</code>\n"
-        f"📝 <b>Note/TrxID:</b> <code>{safe_html(note[:250])}</code>"
+        f"🃜 <b>New {m_title} Send Money (#DEP{dep_id})</b>\n"
+        f"✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\n"
+        f"🃜 <b>USDT:</b> <code>${usdt_amt:.2f}</code> | <b>Expected BDT:</b> <code>৳{bdt_total:.2f}</code>\n"
+        f"✄ <b>Note/TrxID:</b> <code>{safe_html(note[:250])}</code>"
     )
     try:
         if is_photo and file_id:
@@ -2410,11 +2170,11 @@ def bd_deposit_proof_step(message, m_title, usdt_amt, bdt_total, rate):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         clear_user_session(message.from_user.id)
         if message.text.strip() == "/cancel":
-            return bot.reply_to(message, "❌ Deposit cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+            return bot.reply_to(message, "𓏴 Deposit cancelled.", reply_markup=main_menu_kb(message.from_user.id))
         return handle_bottom_reply_buttons(message)
 
     if not message.photo and not message.document and not (message.text and len(message.text.strip()) >= 4):
-        bot.reply_to(message, "⚠️ Send payment <b>Screenshot</b> or <b>TrxID</b> (or /cancel):")
+        bot.reply_to(message, "✪ Send payment <b>Screenshot</b> or <b>TrxID</b> (or /cancel):")
         return bot.register_next_step_handler_by_chat_id(message.chat.id, bd_deposit_proof_step, m_title, usdt_amt, bdt_total, rate)
 
     process_bd_deposit_proof(message, m_title, usdt_amt, bdt_total, rate)
@@ -2444,133 +2204,176 @@ def cb_product(call):
     parts = call.data.split(":")
     pid = int(parts[1])
     qty = max(1, min(999, int(parts[2]) if len(parts) >= 3 else 1))
-    bot.answer_callback_query(call.id, f"🔢 Qty: {qty}x" if call.data.startswith("qty:") else "")
+    bot.answer_callback_query(call.id, f"⚝ Qty: {qty}x" if call.data.startswith("qty:") else "")
     render_product_page(call.message.chat.id, call.from_user.id, pid, qty, edit_msg_id=call.message.message_id)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("oos_alert:"))
 def cb_oos_alert(call):
     bot.answer_callback_query(call.id, t(call.from_user.id, "oos_alert"), show_alert=True)
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("buy_bal:"))
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("buy_bal:"))
 def cb_buy_bal(call):
     if not require_verified_call(call):
         return
+    uid = call.from_user.id
+    lang = get_user_lang(uid)
     parts = call.data.split(":")
     pid = int(parts[1])
-    qty = max(1, int(parts[2])) if len(parts) >= 3 else 1
-    uid = call.from_user.id
-
+    qty = int(parts[2]) if len(parts) > 2 else 1
     p = get_product(pid)
-    if not p or not p["active"]:
-        return bot.answer_callback_query(call.id, "Product not found!", show_alert=True)
+    if not p:
+        bot.answer_callback_query(call.id, "✄ Product not found.")
+        return
+    dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+    price_val = float(p["price"]) if p["price"] is not None else 0.0
+    total_price = price_val * qty
+    api_pid = p["api_product_id"] if "api_product_id" in p.keys() else None
 
-    stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-    if stk <= 0 or stk < qty:
-        return bot.answer_callback_query(call.id, f"Out of Stock! Available: {stk}", show_alert=True)
+    # --- Stock check: manual products need no stock; auto local products
+    #     need that many unsold pieces; API products keep the old stock_int check.
+    if dtype == "manual":
+        pass
+    elif api_pid:
+        stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
+        if stk < qty:
+            bot.answer_callback_query(call.id, t(uid, "oos_alert"))
+            return render_product_page(call.message.chat.id, uid, pid, qty=qty, edit_msg_id=call.message.message_id)
+    else:
+        if count_unsold_stock(pid) < qty:
+            bot.answer_callback_query(call.id, t(uid, "oos_alert"))
+            return render_product_page(call.message.chat.id, uid, pid, qty=qty, edit_msg_id=call.message.message_id)
 
-    unit_price = float(p["price"]) if p["price"] is not None else 0.0
-    total_price = round(unit_price * qty, 2)
     bal = get_user_balance(uid)
     if bal < total_price:
-        bot.answer_callback_query(call.id, f"❌ Need ${total_price:.2f}, Balance: ${bal:.2f}", show_alert=True)
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            StyledInlineButton(t(uid, "btn_add_bal"), style="success", callback_data="deposit_menu"),
-            types.InlineKeyboardButton("⬅️ Back", callback_data=f"prod:{pid}:{qty}"),
+            ibtn(t(uid, "btn_add_bal"), callback_data="deposit_menu"),
+            ibtn(t(uid, "btn_back"), callback_data=f"prod:{pid}:{qty}"),
         )
-        try:
-            return bot.edit_message_text(t(uid, "insuff_bal", total=total_price, bal=bal), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
-        except Exception:
-            return
+        return bot.edit_message_text(t(uid, "insuff_bal", bal=bal, total=total_price), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
-    bot.answer_callback_query(call.id, "⚡ Processing...")
-    new_bal = add_user_balance(uid, -total_price)
+    bot.edit_message_text("𖣘 " + t(uid, "processing"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    try:
+        new_bal = add_user_balance(uid, -total_price)
+    except Exception as e:
+        print("balance debit failed:", e)
+        return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+
+    # Payment method: manual products go Pending for admin delivery.
+    status = "manual_pending" if dtype == "manual" else "pending_approval"
     order_code = f"ORD-{uuid.uuid4().hex[:6].upper()}"
-    api_pid = p["api_product_id"]
-    api_vid = p["api_variant_id"]
-    api_base = p["api_base_price"] or str(unit_price)
-    c_title = clean_product_title(p["title"])
-
     with db() as con:
         cur = con.execute(
             """INSERT INTO orders(
                 order_code, user_id, product_id, api_product_id, api_variant_id,
                 product_title, quantity, price, api_unit_price, payment_method,
                 screenshot_file, payment_note, status
-            ) VALUES (?,?,?,?,?,?,?,?,?,'Wallet Balance',NULL,'Instant Wallet Purchase','pending_approval')""",
-            (order_code, uid, p["id"], api_pid, api_vid, c_title, qty, total_price, api_base)
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                order_code, uid, pid, api_pid, None,
+                p["title"], qty, total_price, None, "Wallet Balance",
+                None, "Instant Wallet Purchase", status,
+            ),
         )
         oid = cur.lastrowid
         con.commit()
-    supabase_sync_row_by_pk("orders", "id", oid)
-
     order_row = get_order(oid)
+
+    # --- MANUAL product: order goes Pending; admin attaches delivery + Verify.
+    if dtype == "manual":
+        adm_kb = types.InlineKeyboardMarkup(row_width=1)
+        adm_kb.add(
+            ibtn("✪ Deliver / Verify", callback_data=f"adm_ord_man:{oid}"),
+            sbtn("𓏴 Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
+            ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{uid}"),
+        )
+        try:
+            bot.send_message(
+                ADMIN_ID,
+                f"✮ <b>New Manual Order {order_code}</b>\n"
+                f"✿ {safe_html(clean_product_title(p['title']))} x{qty}\n"
+                f"🃜 Paid: <code>${total_price:.2f}</code>\n"
+                f"✮ Buyer: {safe_html(call.from_user.first_name)} (<code>{uid}</code>)",
+                reply_markup=adm_kb, parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        return bot.edit_message_text(
+            t(uid, "manual_wait", code=order_code),
+            call.message.chat.id, call.message.message_id, parse_mode="HTML",
+        )
+
+    # --- API product: existing API fulfilment flow.
     if api_pid:
         ok, deliv_text, api_oid = fulfill_order_via_api(order_row)
         if ok:
-            new_stk = max(0, stk - qty)
-            with db() as con:
-                con.execute("UPDATE orders SET status='delivered', delivery_data=?, api_order_id=?, updated_at=datetime('now') WHERE id=?", (deliv_text, api_oid, oid))
-                con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (new_stk, str(new_stk), pid))
-                con.commit()
-            supabase_sync_row_by_pk("orders", "id", oid)
-            supabase_sync_row_by_pk("products", "id", pid)
-
+            try:
+                if api_oid:
+                    with db() as con:
+                        con.execute("UPDATE orders SET api_order_id=?, status='approved_ready', delivery_data=?, updated_at=datetime('now') WHERE id=?", (api_oid, deliv_text, oid))
+                        con.execute("UPDATE products SET stock_int = CASE WHEN stock_int > 0 THEN stock_int - ? ELSE 0 END WHERE id=?", (qty, pid))
+                        con.commit()
+                else:
+                    with db() as con:
+                        con.execute("UPDATE orders SET status='approved_ready', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_text, oid))
+                        con.commit()
+            except Exception:
+                pass
             u_kb = types.InlineKeyboardMarkup(row_width=1)
             u_kb.add(
-                types.InlineKeyboardButton(t(uid, "btn_orders"), callback_data=f"my_ord:{oid}"),
-                StyledInlineButton(t(uid, "btn_shop"), style="success", callback_data="shop_folders"),
+                ibtn(t(uid, "btn_orders"), callback_data="orders"),
+                ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
             )
-            try:
-                bot.edit_message_text(
-                    f"🎉 <b>Order Delivered!</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-                    f"🆔 <b>Order ID:</b> <code>{order_code}</code>\n"
-                    f"📦 <b>Product:</b> {safe_html(c_title)} (x{qty})\n"
-                    f"💵 <b>Paid:</b> <code>${total_price:.2f} USDT</code>\n"
-                    f"💰 <b>Remaining Balance:</b> <code>${new_bal:.2f} USDT</code>\n━━━━━━━━━━━━━━━━━━━━\n"
-                    f"🎁 <b>Credentials:</b>\n{deliv_text}",
-                    call.message.chat.id, call.message.message_id, reply_markup=u_kb, parse_mode="HTML"
-                )
-            except Exception:
-                bot.send_message(call.message.chat.id, f"🎁 {order_code}:\n{deliv_text}", reply_markup=u_kb)
-
-            send_purchase_alert_to_channel(pid, call.from_user.first_name, call.from_user.username, qty, c_title, remaining_stock=new_stk)
-            return
-        else:
+            return bot.edit_message_text(
+                t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
+                call.message.chat.id, call.message.message_id, reply_markup=u_kb, parse_mode="HTML",
+            )
+        # API failed -> full refund
+        try:
             add_user_balance(uid, total_price)
-            with db() as con:
-                con.execute("UPDATE orders SET status='rejected', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_text, oid))
-                con.commit()
-            supabase_sync_row_by_pk("orders", "id", oid)
-            return bot.send_message(
-                call.message.chat.id,
-                f"⚠️ <b>Error:</b> <code>{safe_html(deliv_text)}</code>\n💰 <b>${total_price:.2f} USDT</b> refunded to your wallet.",
-                reply_markup=main_menu_kb(uid)
-            )
+        except Exception:
+            pass
+        with db() as con:
+            con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
+            con.commit()
+        return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
-    # Manual product delivery
-    adm_kb = types.InlineKeyboardMarkup(row_width=2)
-    adm_kb.add(
-        StyledInlineButton("✍️ Deliver Manually", style="success", callback_data=f"adm_ord_man:{oid}"),
-        StyledInlineButton("❌ Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
-        types.InlineKeyboardButton("💬 Message User", callback_data=f"adm_msg_u:{uid}"),
+    # --- AUTO local product: deliver unsold pieces instantly.
+    pieces = pop_stock_pieces(pid, qty)
+    if pieces is None:
+        # Stock ran out after the check: full refund.
+        try:
+            add_user_balance(uid, total_price)
+        except Exception:
+            pass
+        with db() as con:
+            con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
+            con.commit()
+        return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+
+    deliv_text = "\n".join(f"<code>{safe_html(piece)}</code>" for piece in pieces)
+    with db() as con:
+        con.execute("UPDATE orders SET status='approved_ready', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_text, oid))
+        con.commit()
+    u_kb = types.InlineKeyboardMarkup(row_width=1)
+    u_kb.add(
+        ibtn(t(uid, "btn_orders"), callback_data="orders"),
+        ibtn(t(uid, "btn_shop"), callback_data="shop_folders"),
     )
-    try:
-        bot.send_message(ADMIN_ID, f"🔔 <b>New Manual Order {order_code}</b>\n👤 {uid} | 📦 {safe_html(c_title)} x{qty} | ${total_price:.2f}", reply_markup=adm_kb)
-    except Exception:
-        pass
-    bot.edit_message_text(f"✅ Order <code>{order_code}</code> placed! Admin will deliver shortly.", call.message.chat.id, call.message.message_id, reply_markup=main_menu_kb(uid))
+    return bot.edit_message_text(
+        t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
+        call.message.chat.id, call.message.message_id, reply_markup=u_kb, parse_mode="HTML",
+    )
 
-# ============================================================
-#  USER ORDERS HISTORY
-# ============================================================
+
 def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
     user_orders = get_user_orders(user_id, limit=15)
     if not user_orders:
         kb = types.InlineKeyboardMarkup()
         kb.add(
-            StyledInlineButton(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
-            types.InlineKeyboardButton(t(user_id, "btn_back_main"), callback_data="main"),
+            sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
+            ibtn(t(user_id, "btn_back_main"), callback_data="main"),
         )
         msg_txt = t(user_id, "no_orders")
         if edit_msg_id:
@@ -2582,11 +2385,11 @@ def show_user_orders_view(chat_id, user_id, edit_msg_id=None):
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     for o in user_orders:
-        kb.add(types.InlineKeyboardButton(
+        kb.add(ibtn(
             f"{o['order_code']} | {clean_product_title(o['product_title'])[:16]} x{o['quantity'] or 1} ({o['status']})",
             callback_data=f"my_ord:{o['id']}"
         ))
-    kb.add(types.InlineKeyboardButton(t(user_id, "btn_back_main"), callback_data="main"))
+    kb.add(ibtn(t(user_id, "btn_back_main"), callback_data="main"))
     text = t(user_id, "orders_history")
     if edit_msg_id:
         try:
@@ -2615,16 +2418,16 @@ def cb_my_ord_detail(call):
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        types.InlineKeyboardButton(t(uid, "ask_admin"), callback_data=f"msg_ord:{o['id']}"),
-        types.InlineKeyboardButton(t(uid, "btn_orders"), callback_data="orders"),
+        ibtn(t(uid, "ask_admin"), callback_data=f"msg_ord:{o['id']}"),
+        ibtn(t(uid, "btn_orders"), callback_data="orders"),
     )
-    deliv_section = f"\n\n🎁 <b>Credentials:</b>\n━━━━━━━━━━━━━━━━━━━━\n{o['delivery_data']}" if o["delivery_data"] else ""
+    deliv_section = f"\n\n✮ <b>Credentials:</b>\n━━━━━━━━━━━━━━━━━━━━\n{o['delivery_data']}" if o["delivery_data"] else ""
     text = (
-        f"🧾 <b>Order — {o['order_code']}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"📦 <b>Product:</b> {safe_html(clean_product_title(o['product_title']))} (x{o['quantity'] or 1})\n"
-        f"💵 <b>Paid:</b> <code>${float(o['price'] or 0):.2f} USDT</code>\n"
-        f"📌 <b>Status:</b> <b>{safe_html(o['status'].upper())}</b>\n"
-        f"🕒 <b>Date:</b> <code>{o['created_at']}</code>"
+        f"⚝ <b>Order — {o['order_code']}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"✿ <b>Product:</b> {safe_html(clean_product_title(o['product_title']))} (x{o['quantity'] or 1})\n"
+        f"🃜 <b>Paid:</b> <code>${float(o['price'] or 0):.2f} USDT</code>\n"
+        f"✪ <b>Status:</b> <b>{safe_html(o['status'].upper())}</b>\n"
+        f"ⓘ <b>Date:</b> <code>{o['created_at']}</code>"
         f"{deliv_section}"
     )
     try:
@@ -2638,7 +2441,7 @@ def cb_my_ord_detail(call):
 def start_user_live_chat(chat_id, user_id, context_label="Live Chat Support", edit_msg_id=None):
     set_user_session(user_id, "live_chat", {"context": context_label})
     kb = types.InlineKeyboardMarkup()
-    kb.add(StyledInlineButton(t(user_id, "live_chat_end_btn"), style="danger", callback_data="end_live_chat"))
+    kb.add(sbtn(t(user_id, "live_chat_end_btn"), style="danger", callback_data="end_live_chat"))
     text = t(user_id, "live_chat_on", ctx=safe_html(context_label))
     if edit_msg_id:
         try:
@@ -2696,14 +2499,14 @@ def live_chat_user_step(message):
     supabase_sync_row_by_pk("live_chat_messages", "id", mid)
 
     adm_kb = types.InlineKeyboardMarkup(row_width=1)
-    adm_kb.add(StyledInlineButton(f"💬 Reply to {message.from_user.first_name or 'User'}", style="success", callback_data=f"adm_msg_u:{message.from_user.id}"))
-    header = f"💬 <b>Live Chat</b> ({safe_html(ctx)})\n👤 {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)"
+    adm_kb.add(sbtn(f"✮𓏲ּ𝄢 Reply to {message.from_user.first_name or 'User'}", style="success", callback_data=f"adm_msg_u:{message.from_user.id}"))
+    header = f"✮𓏲ּ𝄢 <b>Live Chat</b> ({safe_html(ctx)})\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)"
     try:
         bot.send_message(ADMIN_ID, header)
         bot.copy_message(ADMIN_ID, message.chat.id, message.message_id, reply_markup=adm_kb)
         bot.reply_to(message, t(message.from_user.id, "live_chat_sent"))
     except Exception as e:
-        bot.reply_to(message, f"❌ Failed: {e}")
+        bot.reply_to(message, f"𓏴 Failed: {e}")
 
     bot.register_next_step_handler_by_chat_id(message.chat.id, live_chat_user_step)
 
@@ -2714,8 +2517,8 @@ def cb_admin_msg_user(call):
     target_uid = int(call.data.split(":")[1])
     bot.answer_callback_query(call.id)
     kb = types.InlineKeyboardMarkup()
-    kb.add(StyledInlineButton("❌ Cancel", style="danger", callback_data="adm:back_edit"))
-    bot.send_message(call.message.chat.id, f"💬 Reply to <code>{target_uid}</code>:", reply_markup=kb)
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:back_edit"))
+    bot.send_message(call.message.chat.id, f"✮𓏲ּ𝄢 Reply to <code>{target_uid}</code>:", reply_markup=kb)
     bot.register_next_step_handler_by_chat_id(call.message.chat.id, admin_to_user_step, target_uid)
 
 def admin_to_user_step(message, target_uid):
@@ -2723,7 +2526,7 @@ def admin_to_user_step(message, target_uid):
         return
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         if message.text.strip() == "/cancel":
-            return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
         return handle_bottom_reply_buttons(message)
 
     with db() as con:
@@ -2733,13 +2536,13 @@ def admin_to_user_step(message, target_uid):
     supabase_sync_row_by_pk("live_chat_messages", "id", mid)
 
     user_reply_kb = types.InlineKeyboardMarkup()
-    user_reply_kb.add(types.InlineKeyboardButton(t(target_uid, "btn_chat"), callback_data="live_chat"))
+    user_reply_kb.add(ibtn(t(target_uid, "btn_chat"), callback_data="live_chat"))
     try:
-        bot.send_message(target_uid, "📩 <b>Admin Reply:</b>\n━━━━━━━━━━━━━━━━━━━━")
+        bot.send_message(target_uid, "✮𓏲ּ𝄢 <b>Admin Reply:</b>\n━━━━━━━━━━━━━━━━━━━━")
         bot.copy_message(target_uid, message.chat.id, message.message_id, reply_markup=user_reply_kb)
-        bot.reply_to(message, f"✅ Delivered to <code>{target_uid}</code>!", reply_markup=admin_kb())
+        bot.reply_to(message, f"✪ Delivered to <code>{target_uid}</code>!", reply_markup=admin_kb())
     except Exception as e:
-        bot.reply_to(message, f"❌ Failed: {e}", reply_markup=admin_kb())
+        bot.reply_to(message, f"𓏴 Failed: {e}", reply_markup=admin_kb())
 
 @bot.callback_query_handler(func=lambda c: c.data == "about")
 def cb_about(call):
@@ -2748,7 +2551,7 @@ def cb_about(call):
     bot.answer_callback_query(call.id)
     uid = call.from_user.id
     kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(t(uid, "btn_back_main"), callback_data="main"))
+    kb.add(ibtn(t(uid, "btn_back_main"), callback_data="main"))
     try:
         bot.edit_message_text(t(uid, "about_msg"), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
     except Exception:
@@ -2774,8 +2577,8 @@ def cb_admin_deposit_decision(call):
         if act == "adm_dep_edit":
             bot.answer_callback_query(call.id)
             kb = types.InlineKeyboardMarkup()
-            kb.add(StyledInlineButton("❌ Cancel", style="danger", callback_data="adm:back_edit"))
-            bot.send_message(call.message.chat.id, f"✏️ Enter USDT for #DEP{dep_id} (User {dep['user_id']}):", reply_markup=kb)
+            kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:back_edit"))
+            bot.send_message(call.message.chat.id, f"✄ Enter USDT for #DEP{dep_id} (User {dep['user_id']}):", reply_markup=kb)
             return bot.register_next_step_handler_by_chat_id(call.message.chat.id, admin_edit_deposit_step, dep_id)
 
         if act == "adm_dep_ok":
@@ -2783,26 +2586,27 @@ def cb_admin_deposit_decision(call):
             con.commit()
             supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
             new_bal = add_user_balance(dep["user_id"], dep["amount"])
-            bot.answer_callback_query(call.id, "✅ Approved!")
+            bot.answer_callback_query(call.id, "✪ Approved!")
             try:
                 bot.send_message(
                     dep["user_id"],
-                    f"🎉 <b>Deposit Approved! (#DEP{dep_id})</b>\n💵 +${float(dep['amount']):.2f} USDT\n💰 Balance: ${new_bal:.2f} USDT",
-                    reply_markup=main_menu_kb(dep["user_id"])
+                    t(dep["user_id"], "deposit_approved", dep_id=dep_id, amt=float(dep["amount"]), bal=new_bal),
+                    reply_markup=main_menu_kb(dep["user_id"]),
+                    parse_mode="HTML",
                 )
             except Exception:
                 pass
-            bot.send_message(call.message.chat.id, f"✅ #DEP{dep_id} approved. New balance: ${new_bal:.2f}")
+            bot.send_message(call.message.chat.id, f"✪ #DEP{dep_id} approved. New balance: ${new_bal:.2f}")
         else:
             con.execute("UPDATE deposit_requests SET status='rejected' WHERE id=?", (dep_id,))
             con.commit()
             supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
-            bot.answer_callback_query(call.id, "❌ Rejected!")
+            bot.answer_callback_query(call.id, "𓏴 Rejected!")
             try:
-                bot.send_message(dep["user_id"], f"❌ Deposit #DEP{dep_id} rejected. Contact {SUPPORT}.", reply_markup=main_menu_kb(dep["user_id"]))
+                bot.send_message(dep["user_id"], t(dep["user_id"], "deposit_rejected", dep_id=dep_id), reply_markup=main_menu_kb(dep["user_id"]), parse_mode="HTML")
             except Exception:
                 pass
-            bot.send_message(call.message.chat.id, f"❌ #DEP{dep_id} rejected.")
+            bot.send_message(call.message.chat.id, f"𓏴 #DEP{dep_id} rejected.")
 
 def admin_edit_deposit_step(message, dep_id):
     if message.from_user.id != ADMIN_ID:
@@ -2812,12 +2616,12 @@ def admin_edit_deposit_step(message, dep_id):
         if custom_usdt <= 0:
             raise ValueError()
     except Exception:
-        return bot.reply_to(message, "❌ Invalid number.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Invalid number.", reply_markup=admin_kb())
 
     with db() as con:
         dep = con.execute("SELECT * FROM deposit_requests WHERE id=?", (dep_id,)).fetchone()
         if not dep or dep["status"] != "pending":
-            return bot.reply_to(message, "⚠️ Already processed.", reply_markup=admin_kb())
+            return bot.reply_to(message, "✪ Already processed.", reply_markup=admin_kb())
         con.execute("UPDATE deposit_requests SET amount=?, status='approved' WHERE id=?", (custom_usdt, dep_id))
         con.commit()
     supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
@@ -2826,12 +2630,13 @@ def admin_edit_deposit_step(message, dep_id):
     try:
         bot.send_message(
             dep["user_id"],
-            f"🎉 <b>Deposit Approved!</b>\n💵 +${custom_usdt:.2f} USDT\n💰 Balance: ${new_bal:.2f} USDT",
-            reply_markup=main_menu_kb(dep["user_id"])
+            t(dep["user_id"], "deposit_approved", dep_id=dep_id, amt=custom_usdt, bal=new_bal),
+            reply_markup=main_menu_kb(dep["user_id"]),
+            parse_mode="HTML",
         )
     except Exception:
         pass
-    bot.reply_to(message, f"✅ #DEP{dep_id} approved (+${custom_usdt:.2f} USDT)!", reply_markup=admin_kb())
+    bot.reply_to(message, f"✪ #DEP{dep_id} approved (+${custom_usdt:.2f} USDT)!", reply_markup=admin_kb())
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("adm_ord_man:") or c.data.startswith("adm_ord_no:"))
 def cb_admin_order_decision(call):
@@ -2845,10 +2650,11 @@ def cb_admin_order_decision(call):
 
     if act == "adm_ord_man":
         bot.answer_callback_query(call.id)
-        kb = types.InlineKeyboardMarkup()
-        kb.add(StyledInlineButton("❌ Cancel", style="danger", callback_data="adm:back_edit"))
-        bot.send_message(call.message.chat.id, f"✍️ Send credentials for <code>{o['order_code']}</code>:", reply_markup=kb)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_step, oid)
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(ibtn("✙𓏴 Pick from Stock", callback_data=f"adm_ord_pick:{oid}"))
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data=f"adm_ord_cancel:{oid}"))
+        bot.send_message(call.message.chat.id, f"✪ Send delivery for <code>{o['order_code']}</code> (Gmail / password / link) — or pick a piece from stock:", reply_markup=kb, parse_mode="HTML")
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, manual_deliver_draft_step, oid)
     else:
         with db() as con:
             con.execute("UPDATE orders SET status='rejected', updated_at=datetime('now') WHERE id=?", (oid,))
@@ -2856,39 +2662,278 @@ def cb_admin_order_decision(call):
         supabase_sync_row_by_pk("orders", "id", oid)
         if o["payment_method"] == "Wallet Balance":
             add_user_balance(o["user_id"], float(o["price"] or 0))
-        bot.answer_callback_query(call.id, "❌ Rejected & Refunded")
+        bot.answer_callback_query(call.id, "𓏴 Rejected & Refunded")
         try:
-            bot.send_message(o["user_id"], f"❌ Order <code>{o['order_code']}</code> rejected &amp; refunded.", reply_markup=main_menu_kb(o["user_id"]))
+            bot.send_message(o["user_id"], f"𓏴 Order <code>{o['order_code']}</code> rejected &amp; refunded.", reply_markup=main_menu_kb(o["user_id"]))
         except Exception:
             pass
 
-def manual_deliver_step(message, oid):
+
+# ---------------------------------------------------------------------------
+# ADMIN STOCK MANAGER + ADD-PRODUCT TYPE + MANUAL VERIFY FLOW (redesign).
+# Registered BEFORE cb_admin so these `adm:` callbacks win over its catch-all.
+# ---------------------------------------------------------------------------
+
+def show_stock_mgr(chat_id, pid, msg_id=None):
+    p = get_product(pid)
+    if not p:
+        bot.send_message(chat_id, "✄ Product not found.")
+        return
+    unsold = count_unsold_stock(pid)
+    dtype = p["delivery_type"] or "auto"
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        sbtn("✙ Add One Piece", style="success", callback_data=f"adm:stock_add1:{pid}"),
+        ibtn("✙ Bulk Add (one line = one piece)", callback_data=f"adm:stock_bulk:{pid}"),
+        ibtn("✿ View Pieces", callback_data=f"adm:stock_list:{pid}"),
+        ibtn("⚝ Set Stock Count (API products)", callback_data=f"adm:estock:{pid}"),
+        ibtn("Back to Product", callback_data=f"adm:edit:{pid}"),
+    )
+    txt = (
+        f"✙𓏴 <b>Stock Manager — {safe_html(clean_product_title(p['title']))}</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"Type: <code>{dtype.upper()}</code> | Unsold pieces: <code>{unsold}</code> | stock_int: <code>{p['stock_int']}</code>\n\n"
+        "One piece = one text block (link + Gmail + password together is ONE piece).\n"
+        "Each piece sells ONCE and is never resold."
+    )
+    if msg_id:
+        bot.edit_message_text(txt, chat_id, msg_id, reply_markup=kb, parse_mode="HTML")
+    else:
+        bot.send_message(chat_id, txt, reply_markup=kb, parse_mode="HTML")
+
+
+def stock_add1_step(message, pid):
+    if message.from_user.id != ADMIN_ID:
+        return
+    if message.text and message.text.strip() == "/done":
+        return show_stock_mgr(message.chat.id, pid)
+    txt = (message.text or "").strip()
+    if not txt:
+        return bot.reply_to(message, "✄ Empty piece — send the stock text, or /done to finish.")
+    add_stock_pieces(pid, [txt])
+    bot.reply_to(message, f"✙ Piece added. Unsold now: <code>{count_unsold_stock(pid)}</code>. Send another piece, or /done to finish.")
+    bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid)
+
+
+def stock_bulk_step(message, pid):
+    if message.from_user.id != ADMIN_ID:
+        return
+    if message.text and message.text.strip() == "/cancel":
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    txt = (message.text or "").strip()
+    if not txt:
+        return bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /cancel.")
+    n = add_stock_pieces(pid, txt.splitlines())
+    bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
+    show_stock_mgr(message.chat.id, pid)
+
+
+def manual_deliver_draft_step(message, oid):
+    """Manual delivery: admin types the delivery; it is held as a draft for Verify."""
     if message.from_user.id != ADMIN_ID:
         return
     o = get_order(oid)
     if not o:
-        return bot.reply_to(message, "❌ Order not found.")
+        return bot.reply_to(message, "✄ Order not found.")
+    content = (message.text or "").strip()
+    if not content:
+        return bot.reply_to(message, "✄ Empty delivery — type the Gmail / password / link, or Cancel below.")
+    set_user_session(ADMIN_ID, "manual_draft", {"oid": oid, "content": content, "stock_item_id": None})
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        sbtn("✪ Verify & Send to Buyer", style="success", callback_data=f"adm_ord_verify:{oid}"),
+        sbtn("𓏴 Cancel (keep Pending)", style="danger", callback_data=f"adm_ord_cancel:{oid}"),
+    )
+    bot.reply_to(
+        message,
+        f"✪ <b>Delivery draft for <code>{o['order_code']}</code>:</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n<code>{safe_html(content[:1000])}</code>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        "Tap <b>Verify &amp; Send</b> to deliver it to the buyer, or Cancel to keep the order Pending.",
+        reply_markup=kb, parse_mode="HTML",
+    )
 
-    deliv_content = safe_html(message.text or message.caption or "Delivered")
-    with db() as con:
-        con.execute("UPDATE orders SET status='delivered', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_content, oid))
-        con.commit()
-    supabase_sync_row_by_pk("orders", "id", oid)
 
-    u_info = get_user_info(o["user_id"])
-    p_info = get_product(o["product_id"]) if o["product_id"] else None
-    rem_stk = int(p_info["stock_int"]) if (p_info and p_info["stock_int"] is not None) else 1
-    try:
-        bot.send_message(
-            o["user_id"],
-            f"🎉 <b>Order Delivered!</b>\n🆔 <code>{o['order_code']}</code>\n📦 {safe_html(clean_product_title(o['product_title']))} (x{o['quantity'] or 1})\n━━━━━━━━━━━━━━━━━━━━\n🎁 {deliv_content}",
-            reply_markup=main_menu_kb(o["user_id"])
+def cb_manual_verify_flow(call):
+    """adm_ord_pick / adm_ord_pickitem / adm_ord_verify / adm_ord_cancel."""
+    parts = call.data.split(":")
+    act = parts[0]
+    oid = int(parts[1]) if len(parts) > 1 else None
+    o = get_order(oid) if oid else None
+    if not o:
+        bot.answer_callback_query(call.id, "Order not found.")
+        return
+    pid = o["product_id"]
+
+    if act == "adm_ord_pick":
+        with db() as con:
+            rows = con.execute(
+                "SELECT id, content FROM stock_items WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT 20",
+                (pid,),
+            ).fetchall()
+        if not rows:
+            bot.answer_callback_query(call.id, "No unsold stock pieces for this product.")
+            return
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        for r in rows:
+            preview = (r["content"] or "")[:32].replace("\n", " ")
+            kb.add(ibtn(f"Piece #{r['id']} — {preview}", callback_data=f"adm_ord_pickitem:{oid}:{r['id']}"))
+        kb.add(ibtn("Back", callback_data=f"adm_ord_man:{oid}"))
+        bot.edit_message_text(
+            f"✙𓏴 <b>Pick a stock piece for <code>{o['order_code']}</code>:</b>",
+            call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
         )
-        bot.reply_to(message, f"✅ Order {o['order_code']} delivered!", reply_markup=admin_kb())
-        if u_info and o["product_id"]:
-            send_purchase_alert_to_channel(o["product_id"], u_info["first_name"], u_info["username"], int(o["quantity"] or 1), o["product_title"], remaining_stock=rem_stk)
-    except Exception as e:
-        bot.reply_to(message, f"❌ Failed: {e}", reply_markup=admin_kb())
+        return
+
+    if act == "adm_ord_pickitem":
+        sid = int(parts[2])
+        with db() as con:
+            r = con.execute("SELECT content FROM stock_items WHERE id=? AND product_id=? AND sold=0", (sid, pid)).fetchone()
+        if not r:
+            bot.answer_callback_query(call.id, "That piece is gone.")
+            return
+        content = r["content"]
+        set_user_session(ADMIN_ID, "manual_draft", {"oid": oid, "content": content, "stock_item_id": sid})
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(
+            sbtn("✪ Verify & Send to Buyer", style="success", callback_data=f"adm_ord_verify:{oid}"),
+            sbtn("𓏴 Cancel (keep Pending)", style="danger", callback_data=f"adm_ord_cancel:{oid}"),
+        )
+        bot.edit_message_text(
+            f"✪ <b>Delivery draft for <code>{o['order_code']}</code> (stock piece #{sid}):</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n<code>{safe_html(content[:1000])}</code>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "Tap <b>Verify &amp; Send</b> to deliver it to the buyer, or Cancel to keep the order Pending.",
+            call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
+        )
+        return
+
+    if act == "adm_ord_verify":
+        _stype, draft = get_user_session(ADMIN_ID)
+        draft = draft if (_stype == "manual_draft" and isinstance(draft, dict)) else {}
+        if draft.get("oid") != oid:
+            bot.answer_callback_query(call.id, "Draft expired — open the order again.")
+            return
+        content = draft.get("content", "")
+        sid = draft.get("stock_item_id")
+        with db() as con:
+            con.execute("UPDATE orders SET delivery_data=?, status='approved_ready', updated_at=datetime('now') WHERE id=?", (content, oid))
+            if sid:
+                con.execute("UPDATE stock_items SET sold=1, sold_order_id=? WHERE id=?", (oid, sid))
+            con.commit()
+        refresh_stock_count(pid)
+        clear_user_session(ADMIN_ID)
+        try:
+            bot.send_message(
+                o["user_id"],
+                t(o["user_id"], "order_delivered", code=o["order_code"], title=safe_html(clean_product_title(o["product_title"])), qty=int(o["quantity"] or 1), deliv=content),
+                reply_markup=main_menu_kb(o["user_id"]), parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        bot.edit_message_text(
+            f"✪ Order <code>{o['order_code']}</code> delivered to the buyer.",
+            call.message.chat.id, call.message.message_id, parse_mode="HTML",
+        )
+        return
+
+    if act == "adm_ord_cancel":
+        clear_user_session(ADMIN_ID)
+        call.data = f"adm:ord_view:{oid}"
+        return cb_admin(call)
+
+
+@bot.callback_query_handler(func=lambda c: c.data and (
+    c.data.startswith("adm:stock_") or c.data.startswith("adm:addtype:")
+))
+def cb_stock_mgr(call):
+    """Stock manager + add-product type picker (admin only)."""
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id, "ⓘ Admin only.")
+        return
+    data = call.data
+    if data.startswith("adm:addtype:"):
+        dtype = data.split(":")[2]
+        _stype, sess = get_user_session(ADMIN_ID)
+        sess = sess if (_stype == "addprod_type" and isinstance(sess, dict)) else {}
+        sess["dtype"] = dtype
+        clear_user_session(ADMIN_ID)
+        bot.answer_callback_query(call.id)
+        bot.edit_message_text(
+            f"✪ Type: <b>{dtype.upper()}</b> selected.",
+            call.message.chat.id, call.message.message_id, parse_mode="HTML",
+        )
+        if dtype == "auto":
+            bot.send_message(
+                call.message.chat.id,
+                "✙ <b>ধাপ ৪/৫ (AUTO):</b> স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b> (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। না থাকলে <code>skip</code> লিখুন:",
+                parse_mode="HTML",
+            )
+            bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_stock_bulk, sess)
+        else:
+            # Manual: no stock upfront — go straight to the folder step.
+            sess["pieces"] = []
+            sess["stock"] = 0
+            bot.send_message(
+                call.message.chat.id,
+                "✮𓏲ּ𝄢 <b>ধাপ ৫/৫ (MANUAL):</b> ক্যাটাগরি/সেকশনের নাম লিখুন (যেমন: <code>Muse</code>) অথবা <code>skip</code> লিখুন:",
+                parse_mode="HTML",
+            )
+            bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_folder, sess)
+        return
+
+    pid = int(data.split(":")[2])
+    if data.startswith("adm:stock_mgr:"):
+        bot.answer_callback_query(call.id)
+        return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
+    if data.startswith("adm:stock_add1:"):
+        bot.answer_callback_query(call.id)
+        kb = types.InlineKeyboardMarkup()
+        kb.add(sbtn("𓏴 Done", style="danger", callback_data=f"adm:stock_mgr:{pid}"))
+        bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। শেষ হলে <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid)
+    if data.startswith("adm:stock_bulk:"):
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b>। বাতিল করতে <code>/cancel</code>:", parse_mode="HTML")
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid)
+    if data.startswith("adm:stock_list:"):
+        with db() as con:
+            rows = con.execute(
+                "SELECT id, content, sold FROM stock_items WHERE product_id=? ORDER BY id DESC LIMIT 15",
+                (pid,),
+            ).fetchall()
+        if not rows:
+            bot.answer_callback_query(call.id, "No stock pieces yet.")
+            return
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        for r in rows:
+            if r["sold"]:
+                continue
+            preview = (r["content"] or "")[:32].replace("\n", " ")
+            kb.add(ibtn(f"✄ Del #{r['id']} — {preview}", callback_data=f"adm:stock_del:{r['id']}:{pid}"))
+        kb.add(ibtn("Back to Stock Manager", callback_data=f"adm:stock_mgr:{pid}"))
+        bot.edit_message_text(
+            f"✿ <b>Unsold pieces</b> (latest 15, sold ones hidden):",
+            call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
+        )
+        return
+    if data.startswith("adm:stock_del:"):
+        sid = int(data.split(":")[2])
+        with db() as con:
+            con.execute("DELETE FROM stock_items WHERE id=? AND sold=0", (sid,))
+            con.commit()
+        refresh_stock_count(pid)
+        bot.answer_callback_query(call.id, "Piece deleted.")
+        return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda c: c.data and (
+    c.data.startswith("adm_ord_pick") or c.data.startswith("adm_ord_verify") or c.data.startswith("adm_ord_cancel")
+))
+def cb_manual_verify(call):
+    if call.from_user.id != ADMIN_ID:
+        bot.answer_callback_query(call.id, "ⓘ Admin only.")
+        return
+    bot.answer_callback_query(call.id)
+    return cb_manual_verify_flow(call)
 
 # ============================================================
 #  COMPLETE ADMIN PANEL (ALL BOT FEATURES MANAGED HERE)
@@ -2899,44 +2944,44 @@ def admin_kb():
     g_mk = get_global_markup()
     oos_m = get_setting("out_of_stock_mode", "red")
     oos_lbl = "Red Button" if oos_m == "red" else "Hide Out-of-Stock"
-    sb_lbl = "☁️ Supabase ✅" if supabase_is_configured() else "☁️ Supabase ⚠️"
+    sb_lbl = "ⓘ Supabase Connected" if supabase_is_configured() else "ⓘ Supabase Not Set"
 
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        types.InlineKeyboardButton("📊 Dashboard", callback_data="adm:dash"),
-        types.InlineKeyboardButton(f"🧾 Pending ({pend_ords} Ord / {pend_deps} Dep)", callback_data="adm:pend_queue"),
-        StyledInlineButton("➕ Add New Product", style="success", callback_data="adm:addprod"),
-        types.InlineKeyboardButton("📦 Products & Descriptions", callback_data="adm:products"),
-        types.InlineKeyboardButton(f"💲 Global Markup (+${g_mk:.2f})", callback_data="adm:markup_menu"),
+        ibtn("✪ Dashboard", callback_data="adm:dash"),
+        ibtn(f"⚝ Pending ({pend_ords} Ord / {pend_deps} Dep)", callback_data="adm:pend_queue"),
+        sbtn("✙ Add New Product", style="success", callback_data="adm:addprod"),
+        ibtn("✿ Products & Descriptions", callback_data="adm:products"),
+        ibtn(f"🃜 Global Markup (+${g_mk:.2f})", callback_data="adm:markup_menu"),
         make_stock_button(f"Out-of-Stock: {oos_lbl}", oos_m != "red", callback_data="adm:toggle_oos"),
-        types.InlineKeyboardButton("🌐 API Sync Now (30s Auto)", callback_data="adm:api_menu"),
-        types.InlineKeyboardButton("📁 Manage Categories", callback_data="adm:folders_mgr"),
-        types.InlineKeyboardButton("💳 Deposit, Crypto & Rate", callback_data="adm:dep_settings"),
-        types.InlineKeyboardButton("💰 User Balances & List", callback_data="adm:users:0"),
-        types.InlineKeyboardButton("💬 Live Chats / Msg User", callback_data="adm:live_chats"),
-        types.InlineKeyboardButton(sb_lbl, callback_data="adm:supabase_menu"),
-        types.InlineKeyboardButton("📢 Broadcast (All)", callback_data="adm:broadcast_all"),
-        types.InlineKeyboardButton("🛍️ Broadcast Product", callback_data="adm:bcast_prod_menu"),
-        StyledInlineButton("❌ Close", style="danger", callback_data="adm:close"),
+        ibtn("✮ API Sync Now (30s Auto)", callback_data="adm:api_menu"),
+        ibtn("✿ Manage Categories", callback_data="adm:folders_mgr"),
+        ibtn("🃜 Deposit, Crypto & Rate", callback_data="adm:dep_settings"),
+        ibtn("🃜 User Balances & List", callback_data="adm:users:0"),
+        ibtn("✮𓏲ּ𝄢 Live Chats / Msg User", callback_data="adm:live_chats"),
+        ibtn(sb_lbl, callback_data="adm:supabase_menu"),
+        ibtn("✮ Broadcast (All)", callback_data="adm:broadcast_all"),
+        ibtn("✮ Broadcast Product", callback_data="adm:bcast_prod_menu"),
+        sbtn("𓏴 Close", style="danger", callback_data="adm:close"),
     )
     return kb
 
 def show_admin_panel(chat_id):
     rate, src = get_live_usdt_bdt_rate()
     text = (
-        "⚙️ <b>NEXORA Admin Control Panel</b>\n"
-        f"👥 <b>Users:</b> <code>{user_count():,}</code> | 📦 <b>Products:</b> <code>{product_count()}</code>\n"
-        f"💲 <b>Global Markup:</b> <code>+${get_global_markup():.2f}</code> | 💱 <b>Rate:</b> <code>৳{rate:.2f}</code>\n"
-        f"☁️ <b>Supabase:</b> <code>{'Connected ✅' if supabase_is_configured() else 'Not Set ⚠️'}</code>\n"
+        "✪ <b>𝐀𝐃𝐌𝐈𝐍 𝐂𝐎𝐍𝐓𝐑𝐎𝐋 𝐏𝐀𝐍𝐄𝐋</b>\n"
+        f"✮ <b>Users:</b> <code>{user_count():,}</code> | ✿ <b>Products:</b> <code>{product_count()}</code>\n"
+        f"🃜 <b>Global Markup:</b> <code>+${get_global_markup():.2f}</code> | 🃜 <b>Rate:</b> <code>৳{rate:.2f}</code>\n"
+        f"ⓘ <b>Supabase:</b> <code>{'Connected' if supabase_is_configured() else 'Not Set'}</code>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "বটের সকল ফিচার (প্রোডাক্ট অ্যাড ও বিবরণ, প্রাইস মার্কআপ, লাইভ রেট, ডিপোজিট, লাইভ চ্যাট, Supabase) এখান থেকে কন্ট্রোল করুন 👇"
+        "বটের সকল ফিচার (প্রোডাক্ট অ্যাড ও বিবরণ, প্রাইস মার্কআপ, লাইভ রেট, ডিপোজিট, লাইভ চ্যাট, Supabase) এখান থেকে কন্ট্রোল করুন"
     )
-    bot.send_message(chat_id, text, reply_markup=admin_kb())
+    bot.send_message(chat_id, text, reply_markup=admin_kb(), parse_mode="HTML")
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("adm:"))
 def cb_admin(call):
     if call.from_user.id != ADMIN_ID:
-        return bot.answer_callback_query(call.id, "❌ Unauthorized", show_alert=True)
+        return bot.answer_callback_query(call.id, "𓏴 Unauthorized", show_alert=True)
     bot.clear_step_handler_by_chat_id(call.message.chat.id)
     action = call.data.split(":", 1)[1]
     bot.answer_callback_query(call.id)
@@ -2946,17 +2991,17 @@ def cb_admin(call):
         api_bal = f"${bal_data.get('available_balance', 'N/A')}" if st == 200 and isinstance(bal_data, dict) else f"Err({st})"
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
         text = (
-            "📊 <b>Live Bot Dashboard</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"👥 <b>Total Users:</b> <code>{user_count():,}</code> (Today: {today_user_count()})\n"
-            f"✅ <b>Verified (Both Channels):</b> <code>{verified_count():,}</code>\n"
-            f"📦 <b>Active Products:</b> <code>{product_count()}</code>\n"
-            f"🌐 <b>Pandora API Balance:</b> <code>{safe_html(api_bal)}</code>\n"
-            f"💲 <b>Global Markup:</b> <code>+${get_global_markup():.2f}</code>\n"
-            f"💱 <b>Daily USDT/BDT Rate:</b> <code>৳{rate:.2f}</code> ({safe_html(src)})\n"
-            f"☁️ <b>Supabase Cloud:</b> <code>{'Connected ✅' if supabase_is_configured() else 'Not Configured'}</code>"
+            "✪ <b>Live Bot Dashboard</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"✮ <b>Total Users:</b> <code>{user_count():,}</code> (Today: {today_user_count()})\n"
+            f"✪ <b>Verified (Both Channels):</b> <code>{verified_count():,}</code>\n"
+            f"✿ <b>Active Products:</b> <code>{product_count()}</code>\n"
+            f"✮ <b>Pandora API Balance:</b> <code>{safe_html(api_bal)}</code>\n"
+            f"🃜 <b>Global Markup:</b> <code>+${get_global_markup():.2f}</code>\n"
+            f"🃜 <b>Daily USDT/BDT Rate:</b> <code>৳{rate:.2f}</code> ({safe_html(src)})\n"
+            f"ⓘ <b>Supabase Cloud:</b> <code>{'Connected ✪' if supabase_is_configured() else 'Not Configured'}</code>"
         )
         kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton("🔄 Refresh", callback_data="adm:dash"), types.InlineKeyboardButton("⬅️ Back", callback_data="adm:back_edit"))
+        kb.add(ibtn("✮ Refresh", callback_data="adm:dash"), ibtn(" Back", callback_data="adm:back_edit"))
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
         except Exception:
@@ -2966,27 +3011,27 @@ def cb_admin(call):
         url_b, _ = get_supabase_creds()
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            StyledInlineButton("☁️ Push All Data to Supabase Now", style="success", callback_data="adm:sb_push"),
-            types.InlineKeyboardButton("♻️ Recover All Data from Supabase", callback_data="adm:sb_pull"),
-            types.InlineKeyboardButton("🔗 Set Supabase URL", callback_data="adm:set_cfg:supabase_url"),
-            types.InlineKeyboardButton("🔑 Set Supabase Key", callback_data="adm:set_cfg:supabase_key"),
-            types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"),
+            sbtn("ⓘ Push All Data to Supabase Now", style="success", callback_data="adm:sb_push"),
+            ibtn("✮ Recover All Data from Supabase", callback_data="adm:sb_pull"),
+            ibtn("ⓘ Set Supabase URL", callback_data="adm:set_cfg:supabase_url"),
+            ibtn("✪ Set Supabase Key", callback_data="adm:set_cfg:supabase_key"),
+            ibtn(" Back to Admin", callback_data="adm:back_edit"),
         )
         text = (
-            "☁️ <b>Supabase Cloud Persistence &amp; Recovery</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"🔗 <b>Project URL:</b> <code>{safe_html(url_b or 'Not Set')}</code>\n"
-            f"🛡️ <b>Status:</b> <code>{'Connected ✅' if supabase_is_configured() else 'Not Configured ⚠️'}</code>\n\n"
+            "ⓘ <b>Supabase Cloud Persistence &amp; Recovery</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"ⓘ <b>Project URL:</b> <code>{safe_html(url_b or 'Not Set')}</code>\n"
+            f"ⓘ <b>Status:</b> <code>{'Connected ✪' if supabase_is_configured() else 'Not Configured ✪'}</code>\n\n"
             "সকল ইউজার, ভাষা, ব্যালেন্স, ডিপোজিট হিস্ট্রি, অর্ডার এবং প্রোডাক্ট রিয়েল-টাইমে Supabase-এ সেভ হয়।"
         )
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "sb_push":
         ok, msg_txt = supabase_push_all()
-        bot.send_message(call.message.chat.id, f"{'✅' if ok else '❌'} {safe_html(msg_txt)}", reply_markup=admin_kb())
+        bot.send_message(call.message.chat.id, f"{'✪' if ok else '𓏴'} {safe_html(msg_txt)}", reply_markup=admin_kb())
 
     elif action == "sb_pull":
         ok, msg_txt = supabase_pull_all()
-        bot.send_message(call.message.chat.id, f"{'✅' if ok else '❌'} {safe_html(msg_txt)}", reply_markup=admin_kb())
+        bot.send_message(call.message.chat.id, f"{'✪' if ok else '𓏴'} {safe_html(msg_txt)}", reply_markup=admin_kb())
 
     elif action == "toggle_oos":
         cur = get_setting("out_of_stock_mode", "red")
@@ -3000,19 +3045,19 @@ def cb_admin(call):
         g_mk = get_global_markup()
         kb = types.InlineKeyboardMarkup(row_width=4)
         kb.row(
-            types.InlineKeyboardButton("-$0.10", callback_data="adm:mk_delta:-0.10"),
-            types.InlineKeyboardButton("-$0.05", callback_data="adm:mk_delta:-0.05"),
-            types.InlineKeyboardButton("+$0.05", callback_data="adm:mk_delta:0.05"),
-            types.InlineKeyboardButton("+$0.10", callback_data="adm:mk_delta:0.10"),
+            ibtn("-$0.10", callback_data="adm:mk_delta:-0.10"),
+            ibtn("-$0.05", callback_data="adm:mk_delta:-0.05"),
+            ibtn("+$0.05", callback_data="adm:mk_delta:0.05"),
+            ibtn("+$0.10", callback_data="adm:mk_delta:0.10"),
         )
         kb.row(
-            types.InlineKeyboardButton("Set $0.20", callback_data="adm:mk_set:0.20"),
-            types.InlineKeyboardButton("Set $0.30", callback_data="adm:mk_set:0.30"),
-            types.InlineKeyboardButton("Set $0.50", callback_data="adm:mk_set:0.50"),
+            ibtn("Set $0.20", callback_data="adm:mk_set:0.20"),
+            ibtn("Set $0.30", callback_data="adm:mk_set:0.30"),
+            ibtn("Set $0.50", callback_data="adm:mk_set:0.50"),
         )
-        kb.row(types.InlineKeyboardButton("✍️ Enter Custom Markup ($)", callback_data="adm:mk_custom"))
-        kb.row(types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"))
-        bot.edit_message_text(f"💲 <b>Global API Markup:</b> <code>+${g_mk:.2f} USDT</code>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        kb.row(ibtn("✪ Enter Custom Markup ($)", callback_data="adm:mk_custom"))
+        kb.row(ibtn(" Back to Admin", callback_data="adm:back_edit"))
+        bot.edit_message_text(f"🃜 <b>Global API Markup:</b> <code>+${g_mk:.2f} USDT</code>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("mk_delta:") or action.startswith("mk_set:"):
         val = float(action.split(":")[1])
@@ -3021,10 +3066,10 @@ def cb_admin(call):
         cnt = recalculate_all_global_markup_prices(new_mk)
         call.data = "adm:markup_menu"
         cb_admin(call)
-        bot.send_message(call.message.chat.id, f"✅ Global markup updated to +${new_mk:.2f} ({cnt} products updated)!")
+        bot.send_message(call.message.chat.id, f"✪ Global markup updated to +${new_mk:.2f} ({cnt} products updated)!")
 
     elif action == "mk_custom":
-        bot.edit_message_text("✍️ Send custom Global Markup (e.g. <code>0.25</code>):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✪ Send custom Global Markup (e.g. <code>0.25</code>):", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, custom_global_markup_step)
 
     elif action == "api_menu":
@@ -3032,52 +3077,52 @@ def cb_admin(call):
         bal_str = f"${bal_data.get('available_balance', '0.00')} USD" if st == 200 and isinstance(bal_data, dict) else f"Status {st}"
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
-            StyledInlineButton("🔄 Sync All Products & Stock Now", style="success", callback_data="adm:api_sync_now"),
-            types.InlineKeyboardButton("🔑 Change Pandora API Key", callback_data="adm:api_setkey"),
-            types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"),
+            sbtn("✮ Sync All Products & Stock Now", style="success", callback_data="adm:api_sync_now"),
+            ibtn("✪ Change Pandora API Key", callback_data="adm:api_setkey"),
+            ibtn(" Back to Admin", callback_data="adm:back_edit"),
         )
         bot.edit_message_text(
-            f"🌐 <b>Pandora Digital API</b>\n💰 Balance: <code>{safe_html(bal_str)}</code>\n⏱️ Auto-Sync: Every 30s (Auto-adds new products)",
+            f"✮ <b>Pandora Digital API</b>\n🃜 Balance: <code>{safe_html(bal_str)}</code>\n𖣘 Auto-Sync: Every 30s (Auto-adds new products)",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML"
         )
 
     elif action == "api_sync_now":
         ok, msg_txt, _ = sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True)
         kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="adm:api_menu"))
-        bot.edit_message_text(f"{'✅' if ok else '❌'} {safe_html(msg_txt)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        kb.add(ibtn(" Back", callback_data="adm:api_menu"))
+        bot.edit_message_text(f"{'✪' if ok else '𓏴'} {safe_html(msg_txt)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "api_setkey":
-        bot.edit_message_text("🔑 Send new Pandora API Key:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (set_setting("pandora_api_key", m.text.strip()), bot.reply_to(m, "✅ Updated!", reply_markup=admin_kb())))
+        bot.edit_message_text("✪ Send new Pandora API Key:", call.message.chat.id, call.message.message_id)
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (set_setting("pandora_api_key", m.text.strip()), bot.reply_to(m, "✪ Updated!", reply_markup=admin_kb())))
 
     elif action == "dep_settings":
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
         text = (
-            "💳 <b>Deposit, Auto-Verify &amp; Daily Rate Settings</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-            f"💎 TRC20 Wallet: <code>{safe_html(get_setting('trc20_wallet', '') or 'Not Set')}</code>\n"
-            f"🟡 Binance UID: <code>{safe_html(get_setting('binance_uid', '') or 'Not Set')}</code>\n"
-            f"🔐 Binance API: <code>{'Configured ✅' if get_setting('binance_api_key', '') else 'Not Set'}</code>\n"
-            f"📱 bKash: <code>{safe_html(get_setting('bkash_number', ''))}</code> | Nagad: <code>{safe_html(get_setting('nagad_number', ''))}</code>\n"
-            f"💱 Active Rate: <code>৳{rate:.2f}</code> ({safe_html(src)})"
+            "🃜 <b>Deposit, Auto-Verify &amp; Daily Rate Settings</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"🃜 TRC20 Wallet: <code>{safe_html(get_setting('trc20_wallet', '') or 'Not Set')}</code>\n"
+            f"🃚 Binance UID: <code>{safe_html(get_setting('binance_uid', '') or 'Not Set')}</code>\n"
+            f"✪ Binance API: <code>{'Configured ✪' if get_setting('binance_api_key', '') else 'Not Set'}</code>\n"
+            f"🃜 bKash: <code>{safe_html(get_setting('bkash_number', ''))}</code> | Nagad: <code>{safe_html(get_setting('nagad_number', ''))}</code>\n"
+            f"🃜 Active Rate: <code>৳{rate:.2f}</code> ({safe_html(src)})"
         )
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
-            types.InlineKeyboardButton("💎 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet"),
-            types.InlineKeyboardButton("🟡 Set Binance UID", callback_data="adm:set_cfg:binance_uid"),
-            types.InlineKeyboardButton("🔑 Set Binance Key", callback_data="adm:set_cfg:binance_api_key"),
-            types.InlineKeyboardButton("🔒 Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret"),
-            types.InlineKeyboardButton("📱 Set bKash Number", callback_data="adm:set_cfg:bkash_number"),
-            types.InlineKeyboardButton("📱 Set Nagad Number", callback_data="adm:set_cfg:nagad_number"),
-            types.InlineKeyboardButton("💱 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate"),
-            types.InlineKeyboardButton("🔄 Refresh Market Rate", callback_data="adm:dep_settings"),
-            types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"),
+            ibtn("🃜 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet"),
+            ibtn("🃚 Set Binance UID", callback_data="adm:set_cfg:binance_uid"),
+            ibtn("✪ Set Binance Key", callback_data="adm:set_cfg:binance_api_key"),
+            ibtn("✪ Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret"),
+            ibtn("🃜 Set bKash Number", callback_data="adm:set_cfg:bkash_number"),
+            ibtn("🃜 Set Nagad Number", callback_data="adm:set_cfg:nagad_number"),
+            ibtn("🃜 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate"),
+            ibtn("✮ Refresh Market Rate", callback_data="adm:dep_settings"),
+            ibtn(" Back to Admin", callback_data="adm:back_edit"),
         )
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("set_cfg:"):
         key = action.split(":")[1]
-        bot.edit_message_text(f"✍️ Send new value for <code>{safe_html(key)}</code> (or /cancel):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text(f"✪ Send new value for <code>{safe_html(key)}</code> (or /cancel):", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, set_config_key_step, key)
 
     elif action == "pend_queue":
@@ -3085,11 +3130,11 @@ def cb_admin(call):
         p_ords = get_pending_orders()
         kb = types.InlineKeyboardMarkup(row_width=1)
         for d in p_deps[:10]:
-            kb.add(types.InlineKeyboardButton(f"💳 #DEP{d['id']} | {d['method_name']} | ${float(d['amount'] or 0):.2f}", callback_data=f"adm:dep_view:{d['id']}"))
+            kb.add(ibtn(f"🃜 #DEP{d['id']} | {d['method_name']} | ${float(d['amount'] or 0):.2f}", callback_data=f"adm:dep_view:{d['id']}"))
         for o in p_ords[:10]:
-            kb.add(types.InlineKeyboardButton(f"🧾 {o['order_code']} | {clean_product_title(o['product_title'])[:16]}", callback_data=f"adm:ord_view:{o['id']}"))
-        kb.add(types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"))
-        bot.edit_message_text(f"🧾 <b>Pending Queue</b>\n💳 Deposits: {len(p_deps)} | 📦 Orders: {len(p_ords)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+            kb.add(ibtn(f"⚝ {o['order_code']} | {clean_product_title(o['product_title'])[:16]}", callback_data=f"adm:ord_view:{o['id']}"))
+        kb.add(ibtn(" Back to Admin", callback_data="adm:back_edit"))
+        bot.edit_message_text(f"⚝ <b>Pending Queue</b>\n🃜 Deposits: {len(p_deps)} | ✿ Orders: {len(p_ords)}", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("dep_view:"):
         did = int(action.split(":")[1])
@@ -3099,12 +3144,12 @@ def cb_admin(call):
             return
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
-            StyledInlineButton(f"✅ Approve (${float(d['amount'] or 0):.2f})", style="success", callback_data=f"adm_dep_ok:{did}"),
-            types.InlineKeyboardButton("✏️ Edit USDT & Approve", callback_data=f"adm_dep_edit:{did}"),
-            StyledInlineButton("❌ Reject", style="danger", callback_data=f"adm_dep_no:{did}"),
-            types.InlineKeyboardButton("⬅️ Back", callback_data="adm:pend_queue"),
+            sbtn(f"✪ Approve (${float(d['amount'] or 0):.2f})", style="success", callback_data=f"adm_dep_ok:{did}"),
+            ibtn("✄ Edit USDT & Approve", callback_data=f"adm_dep_edit:{did}"),
+            sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{did}"),
+            ibtn(" Back", callback_data="adm:pend_queue"),
         )
-        txt = f"💳 <b>#DEP{did}</b> | User: <code>{d['user_id']}</code>\n💵 ${float(d['amount'] or 0):.2f} (৳{float(d['bdt_amount'] or 0):.2f})\n📝 {safe_html(d['note'])}"
+        txt = f"🃜 <b>#DEP{did}</b> | User: <code>{d['user_id']}</code>\n🃜 ${float(d['amount'] or 0):.2f} (৳{float(d['bdt_amount'] or 0):.2f})\n✄ {safe_html(d['note'])}"
         if d["screenshot_file"]:
             try:
                 bot.send_photo(call.message.chat.id, d["screenshot_file"], caption=txt, reply_markup=kb)
@@ -3120,30 +3165,32 @@ def cb_admin(call):
             return
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(
-            StyledInlineButton("✍️ Deliver Manually", style="success", callback_data=f"adm_ord_man:{oid}"),
-            StyledInlineButton("❌ Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
-            types.InlineKeyboardButton("💬 Message User", callback_data=f"adm_msg_u:{o['user_id']}"),
-            types.InlineKeyboardButton("⬅️ Back", callback_data="adm:pend_queue"),
+            sbtn("✪ Deliver / Verify", style="success", callback_data=f"adm_ord_man:{oid}"),
+            sbtn("𓏴 Reject & Refund", style="danger", callback_data=f"adm_ord_no:{oid}"),
+            ibtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{o['user_id']}"),
+            ibtn(" Back", callback_data="adm:pend_queue"),
         )
-        bot.edit_message_text(f"🧾 {o['order_code']} | User {o['user_id']}\n📦 {safe_html(o['product_title'])} x{o['quantity']}", call.message.chat.id, call.message.message_id, reply_markup=kb)
+        bot.edit_message_text(f"⚝ {o['order_code']} | User {o['user_id']}\n✿ {safe_html(o['product_title'])} x{o['quantity']}", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "products":
         prods = all_products(include_inactive=False)
         kb = types.InlineKeyboardMarkup(row_width=1)
-        kb.add(StyledInlineButton("➕ Add New Product (Step-by-Step)", style="success", callback_data="adm:addprod"))
+        kb.add(sbtn("✙ Add New Product (Step-by-Step)", style="success", callback_data="adm:addprod"))
         for p in prods[:45]:
             pr_val = float(p["price"]) if p["price"] is not None else 0.0
+            dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
             stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
-            kb.add(make_stock_button(f"{clean_product_title(p['title'])[:24]} | ${pr_val:.2f} | Stock: {stk}", stk > 0, callback_data=f"adm:edit:{p['id']}"))
-        kb.add(types.InlineKeyboardButton("⬅️ Back to Admin", callback_data="adm:back_edit"))
-        bot.edit_message_text("📦 <b>Products &amp; Descriptions Manager</b>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+            tag = "Manual" if dtype == "manual" else f"Stock: {stk}"
+            kb.add(make_stock_button(f"{clean_product_title(p['title'])[:24]} | ${pr_val:.2f} | {tag}", dtype == "manual" or stk > 0, callback_data=f"adm:edit:{p['id']}"))
+        kb.add(ibtn("Back to Admin", callback_data="adm:back_edit"))
+        bot.edit_message_text("✿ <b>Products &amp; Descriptions Manager</b>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     # Guided Step-by-Step New Product Wizard
     elif action == "addprod":
         bot.edit_message_text(
-            "➕ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৬)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
-            "📦 প্রোডাক্টের <b>নাম (Title)</b> লিখে পাঠান (বা /cancel):",
-            call.message.chat.id, call.message.message_id
+            "✙ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৫)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+            "✿ প্রোডাক্টের <b>নাম (Title)</b> লিখে পাঠান (বা /cancel):",
+            call.message.chat.id, call.message.message_id, parse_mode="HTML"
         )
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_title)
 
@@ -3155,25 +3202,27 @@ def cb_admin(call):
         pr_val = float(p["price"]) if p["price"] is not None else 0.0
         stk = int(p["stock_int"]) if p["stock_int"] is not None else 1
         is_home = bool(p["is_home"] == 1)
+        dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.row(types.InlineKeyboardButton("📁 Move Inside Folder" if is_home else "🏠 Put on Home", callback_data=f"adm:toggle_home:{pid}"))
-        kb.row(make_stock_button("📢 Broadcast Product + [BUY NOW]", stk > 0, callback_data=f"adm:bcast_prod:{pid}"))
+        kb.row(ibtn("✿ Move Inside Folder" if is_home else "✿ Put on Home", callback_data=f"adm:toggle_home:{pid}"))
+        kb.row(make_stock_button("✮ Broadcast Product + [BUY NOW]", stk > 0, callback_data=f"adm:bcast_prod:{pid}"))
         kb.add(
-            types.InlineKeyboardButton("💵 Edit Price", callback_data=f"adm:eprice:{pid}"),
-            types.InlineKeyboardButton("🔄 Reset Global Markup", callback_data=f"adm:reset_mk:{pid}"),
-            types.InlineKeyboardButton("✏️ Edit Title", callback_data=f"adm:etitle:{pid}"),
-            types.InlineKeyboardButton("📝 Edit বিবরণ (Desc)", callback_data=f"adm:einfo:{pid}"),
-            types.InlineKeyboardButton("📁 Change Folder", callback_data=f"adm:efolder:{pid}"),
-            types.InlineKeyboardButton("📦 Edit Stock", callback_data=f"adm:estock:{pid}"),
-            types.InlineKeyboardButton("🔗 Edit API ID", callback_data=f"adm:eapi:{pid}"),
-            types.InlineKeyboardButton("➖ -$0.10", callback_data=f"adm:qprice:{pid}:-0.10"),
-            types.InlineKeyboardButton("➕ +$0.10", callback_data=f"adm:qprice:{pid}:0.10"),
-            StyledInlineButton("🗑 Delete", style="danger", callback_data=f"adm:del:{pid}"),
-            types.InlineKeyboardButton("⬅️ Back", callback_data="adm:products"),
+            ibtn("🃜 Edit Price", callback_data=f"adm:eprice:{pid}"),
+            ibtn("✮ Reset Global Markup", callback_data=f"adm:reset_mk:{pid}"),
+            ibtn("✄ Edit Title", callback_data=f"adm:etitle:{pid}"),
+            ibtn("✄ Edit বিবরণ (Desc)", callback_data=f"adm:einfo:{pid}"),
+            ibtn("✿ Change Folder", callback_data=f"adm:efolder:{pid}"),
+            ibtn("✙𓏴 Stock Manager", callback_data=f"adm:stock_mgr:{pid}"),
+            ibtn("ⓘ Edit API ID", callback_data=f"adm:eapi:{pid}"),
+            ibtn("- $0.10", callback_data=f"adm:qprice:{pid}:-0.10"),
+            ibtn("+ $0.10", callback_data=f"adm:qprice:{pid}:0.10"),
+            sbtn("✄ Delete", style="danger", callback_data=f"adm:del:{pid}"),
+            ibtn("Back", callback_data="adm:products"),
         )
+        kb.add(ibtn(f"Type: {dtype.upper()} — Tap to Switch", callback_data=f"adm:toggle_type:{pid}"))
         bot.edit_message_text(
-            f"📦 <b>{safe_html(clean_product_title(p['title']))}</b>\n"
-            f"💵 Price: <code>${pr_val:.2f}</code> | Stock: <code>{stk}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
+            f"✿ <b>{safe_html(clean_product_title(p['title']))}</b>\n"
+            f"🃜 Price: <code>${pr_val:.2f}</code> | ✙ Stock: <code>{stk}</code> | Type: <code>{dtype.upper()}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n{clean_product_info(p['info_text'])[:600]}",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML"
         )
@@ -3201,6 +3250,19 @@ def cb_admin(call):
         call.data = f"adm:edit:{pid}"
         return cb_admin(call)
 
+    elif action.startswith("toggle_type:"):
+        pid = int(action.split(":")[1])
+        p = get_product(pid)
+        if p:
+            cur = (p["delivery_type"] or "auto")
+            new = "manual" if cur == "auto" else "auto"
+            with db() as con:
+                con.execute("UPDATE products SET delivery_type=? WHERE id=?", (new, pid))
+                con.commit()
+            supabase_sync_row_by_pk("products", "id", pid)
+        call.data = f"adm:edit:{pid}"
+        return cb_admin(call)
+
     elif action.startswith("qprice:"):
         _, pid_s, delta_s = action.split(":")
         pid, delta = int(pid_s), float(delta_s)
@@ -3217,36 +3279,36 @@ def cb_admin(call):
 
     elif action.startswith("eprice:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("💵 Send new Price (USDT):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("🃜 Send new Price (USDT):", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_price_step(m, pid))
 
     elif action.startswith("etitle:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("✏️ Send new Title:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✄ Send new Title:", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_field(m, pid, "title"))
 
     elif action.startswith("einfo:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("📝 প্রোডাক্টের নতুন <b>বিবরণ (Description)</b> লিখে পাঠান:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✄ প্রোডাক্টের নতুন <b>বিবরণ (Description)</b> লিখে পাঠান:", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_field(m, pid, "info_text"))
 
     elif action.startswith("estock:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("📦 Send stock integer:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✿ Send stock integer:", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_stock_step(m, pid))
 
     elif action.startswith("eapi:"):
         pid = int(action.split(":")[1])
-        bot.edit_message_text("🔗 Send API Product ID (or <code>none</code>):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("ⓘ Send API Product ID (or <code>none</code>):", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: edit_api_id_step(m, pid))
 
     elif action.startswith("efolder:"):
         pid = int(action.split(":")[1])
         kb = types.InlineKeyboardMarkup(row_width=2)
         for f in get_active_folders()[:24]:
-            kb.add(types.InlineKeyboardButton(f["name"], callback_data=f"adm:setfolder:{pid}:{f['id']}"))
-        kb.row(types.InlineKeyboardButton("⬅️ Back", callback_data=f"adm:edit:{pid}"))
-        bot.edit_message_text("📁 Select folder:", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(ibtn(f["name"], callback_data=f"adm:setfolder:{pid}:{f['id']}"))
+        kb.row(ibtn(" Back", callback_data=f"adm:edit:{pid}"))
+        bot.edit_message_text("✿ Select folder:", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action.startswith("setfolder:"):
         _, pid_s, fid_s = action.split(":")
@@ -3265,19 +3327,19 @@ def cb_admin(call):
             con.execute("UPDATE products SET active=0 WHERE id=?", (pid,))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
-        bot.edit_message_text("🗑 Product deleted.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        bot.edit_message_text("✄ Product deleted.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
 
     elif action == "folders_mgr":
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.row(types.InlineKeyboardButton("➕ Add New Folder", callback_data="adm:folder_add"))
+        kb.row(ibtn("✙ Add New Folder", callback_data="adm:folder_add"))
         for f in get_active_folders()[:24]:
-            kb.add(types.InlineKeyboardButton(f"🗑 {f['name']}", callback_data=f"adm:folder_del:{f['id']}"))
-        kb.row(types.InlineKeyboardButton("⬅️ Back", callback_data="adm:back_edit"))
-        bot.edit_message_text("📁 <b>Manage Categories</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(ibtn(f"✄ {f['name']}", callback_data=f"adm:folder_del:{f['id']}"))
+        kb.row(ibtn(" Back", callback_data="adm:back_edit"))
+        bot.edit_message_text("✿ <b>Manage Categories</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "folder_add":
-        bot.edit_message_text("📁 Send new Category name:", call.message.chat.id, call.message.message_id)
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (ensure_folder_exists(m.text), bot.reply_to(m, "✅ Added!", reply_markup=admin_kb())))
+        bot.edit_message_text("✿ Send new Category name:", call.message.chat.id, call.message.message_id)
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (ensure_folder_exists(m.text), bot.reply_to(m, "✪ Added!", reply_markup=admin_kb())))
 
     elif action.startswith("folder_del:"):
         fid = int(action.split(":")[1])
@@ -3294,47 +3356,47 @@ def cb_admin(call):
         offset = page * per_page
         with db() as con:
             users_list = con.execute("SELECT * FROM users ORDER BY joined_at DESC LIMIT ? OFFSET ?", (per_page, offset)).fetchall()
-        lines = [f"👥 <b>Bot Users ({user_count()})</b>\n━━━━━━━━━━━━━━━━━━━━\n"]
+        lines = [f"✮ <b>Bot Users ({user_count()})</b>\n━━━━━━━━━━━━━━━━━━━━\n"]
         for idx, u in enumerate(users_list, offset + 1):
-            lines.append(f"<b>{idx}.</b> {safe_html(u['first_name'])} (<code>{u['user_id']}</code>) | 🌐 {u['lang'] or 'N/A'} | 💰 ${float(u['balance'] or 0):.2f}")
+            lines.append(f"<b>{idx}.</b> {safe_html(u['first_name'])} (<code>{u['user_id']}</code>) | ✮ {u['lang'] or 'N/A'} | 🃜 ${float(u['balance'] or 0):.2f}")
         kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.add(types.InlineKeyboardButton("💰 Edit User Balance", callback_data="adm:user_bal"))
+        kb.add(ibtn("🃜 Edit User Balance", callback_data="adm:user_bal"))
         nav = []
         if page > 0:
-            nav.append(types.InlineKeyboardButton("⬅️ Prev", callback_data=f"adm:users:{page-1}"))
+            nav.append(ibtn(" Prev", callback_data=f"adm:users:{page-1}"))
         if offset + per_page < user_count():
-            nav.append(types.InlineKeyboardButton("Next ➡️", callback_data=f"adm:users:{page+1}"))
+            nav.append(ibtn("Next ", callback_data=f"adm:users:{page+1}"))
         if nav:
             kb.add(*nav)
-        kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="adm:back_edit"))
+        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
         bot.edit_message_text("\n".join(lines), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "live_chats":
         with db() as con:
             recent = con.execute("SELECT user_id, message_text FROM live_chat_messages GROUP BY user_id ORDER BY id DESC LIMIT 12").fetchall()
         kb = types.InlineKeyboardMarkup(row_width=1)
-        kb.add(types.InlineKeyboardButton("✉️ Message User by ID", callback_data="adm:msg_prompt"))
+        kb.add(ibtn("✮𓏲ּ𝄢 Message User by ID", callback_data="adm:msg_prompt"))
         for r in recent:
             u = get_user_info(r["user_id"])
-            kb.add(types.InlineKeyboardButton(f"💬 {u['first_name'] if u else r['user_id']}: {str(r['message_text'])[:18]}", callback_data=f"adm_msg_u:{r['user_id']}"))
-        kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="adm:back_edit"))
-        bot.edit_message_text("💬 <b>Live Chat Conversations</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(ibtn(f"✮𓏲ּ𝄢 {u['first_name'] if u else r['user_id']}: {str(r['message_text'])[:18]}", callback_data=f"adm_msg_u:{r['user_id']}"))
+        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
+        bot.edit_message_text("✮𓏲ּ𝄢 <b>Live Chat Conversations</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "msg_prompt":
-        bot.edit_message_text("✍️ Send target <b>User ID</b>:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✪ Send target <b>User ID</b>:", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, admin_msg_uid_step)
 
     elif action == "user_bal":
-        bot.edit_message_text("💰 Format: <code>UserID | +5</code> or <code>UserID | 10</code>:", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("🃜 Format: <code>UserID | +5</code> or <code>UserID | 10</code>:", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, admin_balance_step)
 
     elif action == "bcast_prod_menu":
         kb = types.InlineKeyboardMarkup(row_width=1)
         for p in all_products(include_inactive=False)[:30]:
             stk = int(p["stock_int"]) if p["stock_int"] is not None else 1
-            kb.add(make_stock_button(f"📢 {clean_product_title(p['title'])} (${float(p['price'] or 0):.2f})", stk > 0, callback_data=f"adm:bcast_prod:{p['id']}"))
-        kb.add(types.InlineKeyboardButton("⬅️ Back", callback_data="adm:back_edit"))
-        bot.edit_message_text("🛍️ Select Product to Broadcast:", call.message.chat.id, call.message.message_id, reply_markup=kb)
+            kb.add(make_stock_button(f"✮ {clean_product_title(p['title'])} (${float(p['price'] or 0):.2f})", stk > 0, callback_data=f"adm:bcast_prod:{p['id']}"))
+        kb.add(ibtn(" Back", callback_data="adm:back_edit"))
+        bot.edit_message_text("✮ Select Product to Broadcast:", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action.startswith("bcast_prod:"):
         pid = int(action.split(":")[1])
@@ -3343,9 +3405,9 @@ def cb_admin(call):
             return
         pr_val = float(p["price"] or 0)
         stk = int(p["stock_int"]) if p["stock_int"] is not None else 1
-        promo_text = f"🔥 <b>{safe_html(clean_product_title(p['title']))}</b>\n━━━━━━━━━━━━━━━━━━━━\n{clean_product_info(p['info_text'])}\n\n💵 <b>Price:</b> <code>${pr_val:.2f} USDT</code>"
+        promo_text = f"✮ <b>{safe_html(clean_product_title(p['title']))}</b>\n━━━━━━━━━━━━━━━━━━━━\n{clean_product_info(p['info_text'])}\n\n🃜 <b>Price:</b> <code>${pr_val:.2f} USDT</code>"
         buy_kb = types.InlineKeyboardMarkup()
-        buy_kb.add(make_stock_button(f"🛒 BUY NOW — ${pr_val:.2f}", stk > 0, callback_data=f"prod:{pid}:1"))
+        buy_kb.add(make_stock_button(f"✿ BUY NOW — ${pr_val:.2f}", stk > 0, callback_data=f"prod:{pid}:1"))
         ok = fail = 0
         for uid in all_user_ids():
             try:
@@ -3353,10 +3415,10 @@ def cb_admin(call):
                 ok += 1
             except Exception:
                 fail += 1
-        bot.edit_message_text(f"✅ Product Broadcast Done! Sent: {ok} | Failed: {fail}", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        bot.edit_message_text(f"✪ Product Broadcast Done! Sent: {ok} | Failed: {fail}", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
 
     elif action == "broadcast_all":
-        bot.edit_message_text("📢 Send message to broadcast to ALL users (or /cancel):", call.message.chat.id, call.message.message_id)
+        bot.edit_message_text("✮ Send message to broadcast to ALL users (or /cancel):", call.message.chat.id, call.message.message_id)
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, broadcast_all_step)
 
     elif action == "close":
@@ -3370,95 +3432,113 @@ def addprod_step_title(message):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     title = clean_product_title(message.text or "")
     if not title:
-        return bot.reply_to(message, "❌ Invalid title. Cancelled.", reply_markup=admin_kb())
-    bot.reply_to(message, f"💵 <b>ধাপ ২/৬:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):")
+        return bot.reply_to(message, "𓏴 Invalid title. Cancelled.", reply_markup=admin_kb())
+    bot.reply_to(message, f"🃜 <b>ধাপ ২/৫:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):")
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, {"title": title})
 
 def addprod_step_price(message, data):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     try:
         data["price"] = round(float(message.text.strip()), 2)
     except Exception:
-        bot.reply_to(message, "❌ সঠিক দাম লিখুন (যেমন: <code>1.50</code>):")
+        bot.reply_to(message, "𓏴 সঠিক দাম লিখুন (যেমন: <code>1.50</code>):")
         return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, data)
-    bot.reply_to(message, "📝 <b>ধাপ ৩/৬:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:")
+    bot.reply_to(message, "✄ <b>ধাপ ৩/৫:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:")
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_desc, data)
 
 def addprod_step_desc(message, data):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     desc = (message.text or "").strip()
-    data["info_text"] = f"📦 <b>{safe_html(data['title'])}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n📝 {safe_html(desc)}"
-    bot.reply_to(message, "📦 <b>ধাপ ৪/৬:</b> কতগুলো <b>স্টক (Stock)</b> থাকবে সংখ্যায় লিখুন (যেমন: <code>50</code>):")
-    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock, data)
+    data["info_text"] = f"✿ <b>{safe_html(data['title'])}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n✄ {safe_html(desc)}"
+    # Step 4: product TYPE — AUTO (instant delivery from stock) or MANUAL
+    # (admin attaches delivery after the order). Buttons, not typed text.
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        sbtn("✮ AUTO — Instant Delivery From Stock", style="success", callback_data="adm:addtype:auto"),
+        sbtn("✮𓏲ּ𝄢 MANUAL — Admin Delivers After Order", callback_data="adm:addtype:manual"),
+    )
+    set_user_session(ADMIN_ID, "addprod_type", data)
+    bot.reply_to(
+        message,
+        "✪ <b>ধাপ ৪/৫:</b> প্রোডাক্টের ধরন বেছে নিন:\n\n<b>AUTO</b> — কেনার সাথে সাথে স্টক থেকে ডেলিভারি\n<b>MANUAL</b> — অর্ডারের পর অ্যাডমিন ডেলিভারি দিবে",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
 
-def addprod_step_stock(message, data):
+def addprod_step_stock_bulk(message, data):
+    """AUTO products: collect stock pieces — one line = one piece."""
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
-    try:
-        data["stock"] = max(0, int(message.text.strip()))
-    except Exception:
-        bot.reply_to(message, "❌ সঠিক সংখ্যা লিখুন (যেমন: <code>50</code>):")
-        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock, data)
-    bot.reply_to(message, "📁 <b>ধাপ ৫/৬:</b> ক্যাটাগরি/ফোল্ডারের নাম লিখুন (যেমন: <code>🤖 GEMINI / AI</code>) অথবা <code>skip</code> লিখুন:")
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    txt = (message.text or "").strip()
+    pieces = []
+    if txt.lower() != "skip" and txt:
+        pieces = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    data["pieces"] = pieces
+    data["stock"] = len(pieces)
+    bot.reply_to(message, f"✙ {len(pieces)}টি স্টক পিস যোগ হবে।\n\n✿ <b>ধাপ ৫/৫:</b> ক্যাটাগরি/সেকশনের নাম লিখুন (যেমন: <code>Muse</code>) অথবা <code>skip</code> লিখুন:")
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_folder, data)
 
 def addprod_step_folder(message, data):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     txt = (message.text or "").strip()
     data["folder"] = get_product_category(data["title"]) if txt.lower() == "skip" or not txt else txt
-    bot.reply_to(message, "🔗 <b>ধাপ ৬/৬:</b> API Product ID থাকলে লিখুন, অথবা ম্যানুয়াল প্রোডাক্ট হলে <code>skip</code> লিখুন:")
-    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_finish, data)
+    addprod_step_finish(message, data)
 
 def addprod_step_finish(message, data):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
-    txt = (message.text or "").strip()
-    api_pid = None if (not txt or txt.lower() in ("skip", "none")) else txt
-
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    # No API-ID step any more (spec): new products are local, AUTO or MANUAL.
+    dtype = data.get("dtype", "auto")
     ensure_folder_exists(data["folder"])
     with db() as con:
         cur = con.execute(
             """INSERT INTO products(
                 title, info_text, price, api_product_id, api_base_price, custom_markup,
-                is_home, folder_name, stock_display, stock_int, active
-            ) VALUES(?,?,?,?,?,0.0,0,?,?,?,1)""",
-            (data["title"], data["info_text"], data["price"], api_pid, str(data["price"]), data["folder"], str(data["stock"]), data["stock"])
+                is_home, folder_name, stock_display, stock_int, delivery_type, active
+            ) VALUES(?,?,?,NULL,NULL,0.0,0,?,?,?, ?,1)""",
+            (data["title"], data["info_text"], data["price"], data["folder"], str(data.get("stock", 0)), data.get("stock", 0), dtype)
         )
         pid = cur.lastrowid
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
+    pieces = data.get("pieces") or []
+    if pieces:
+        add_stock_pieces(pid, pieces)
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        types.InlineKeyboardButton("🏠 Put Directly on Shop Home", callback_data=f"adm:toggle_home:{pid}"),
-        types.InlineKeyboardButton("✏️ Edit Product", callback_data=f"adm:edit:{pid}"),
-        types.InlineKeyboardButton("⬅️ Admin Panel", callback_data="adm:back_edit"),
+        sbtn("✙ Add Stock", style="success", callback_data=f"adm:stock_mgr:{pid}"),
+        ibtn("✿ Put Directly on Shop Home", callback_data=f"adm:toggle_home:{pid}"),
+        ibtn("✄ Edit Product", callback_data=f"adm:edit:{pid}"),
+        ibtn("Back to Admin Panel", callback_data="adm:back_edit"),
     )
     bot.reply_to(
         message,
-        f"✅ <b>নতুন প্রোডাক্ট যুক্ত হয়েছে!</b>\n"
+        f"✪ <b>নতুন প্রোডাক্ট যুক্ত হয়েছে!</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📦 <b>নাম:</b> {safe_html(data['title'])}\n"
-        f"💵 <b>দাম:</b> <code>${data['price']:.2f} USDT</code>\n"
-        f"📦 <b>স্টক:</b> <code>{data['stock']}</code>\n"
-        f"📁 <b>ক্যাটাগরি:</b> {safe_html(data['folder'])}",
-        reply_markup=kb
+        f"✿ <b>নাম:</b> {safe_html(data['title'])}\n"
+        f"🃜 <b>দাম:</b> <code>${data['price']:.2f} USDT</code>\n"
+        f"✙ <b>ধরন:</b> <code>{dtype.upper()}</code>\n"
+        f"✙ <b>স্টক:</b> <code>{data.get('stock', 0)}</code> পিস\n"
+        f"✿ <b>ক্যাটাগরি:</b> {safe_html(data['folder'])}",
+        reply_markup=kb,
+        parse_mode="HTML",
     )
 
 # ---------------- OTHER ADMIN STEP HANDLERS ----------------
@@ -3469,17 +3549,17 @@ def custom_global_markup_step(message):
         new_mk = max(0.0, round(float(message.text.strip()), 2))
         set_setting("global_markup", f"{new_mk:.2f}")
         cnt = recalculate_all_global_markup_prices(new_mk)
-        bot.reply_to(message, f"✅ Global Markup set to +${new_mk:.2f} ({cnt} products updated)!", reply_markup=admin_kb())
+        bot.reply_to(message, f"✪ Global Markup set to +${new_mk:.2f} ({cnt} products updated)!", reply_markup=admin_kb())
     except Exception:
-        bot.reply_to(message, "❌ Invalid amount.", reply_markup=admin_kb())
+        bot.reply_to(message, "𓏴 Invalid amount.", reply_markup=admin_kb())
 
 def set_config_key_step(message, key):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     set_setting(key, (message.text or "").strip())
-    bot.reply_to(message, f"✅ <code>{safe_html(key)}</code> updated &amp; synced!", reply_markup=admin_kb())
+    bot.reply_to(message, f"✪ <code>{safe_html(key)}</code> updated &amp; synced!", reply_markup=admin_kb())
 
 def admin_balance_step(message):
     if message.from_user.id != ADMIN_ID:
@@ -3492,19 +3572,19 @@ def admin_balance_step(message):
         else:
             set_user_balance(target_uid, float(amt_s))
             new_b = get_user_balance(target_uid)
-        bot.reply_to(message, f"✅ User <code>{target_uid}</code> balance: <code>${new_b:.2f} USDT</code>", reply_markup=admin_kb())
+        bot.reply_to(message, f"✪ User <code>{target_uid}</code> balance: <code>${new_b:.2f} USDT</code>", reply_markup=admin_kb())
     except Exception:
-        bot.reply_to(message, "❌ Format: <code>UserID | +5</code>", reply_markup=admin_kb())
+        bot.reply_to(message, "𓏴 Format: <code>UserID | +5</code>", reply_markup=admin_kb())
 
 def admin_msg_uid_step(message):
     if message.from_user.id != ADMIN_ID:
         return
     try:
         target_uid = int(message.text.strip())
-        bot.reply_to(message, f"✍️ Send message for User <code>{target_uid}</code>:")
+        bot.reply_to(message, f"✪ Send message for User <code>{target_uid}</code>:")
         bot.register_next_step_handler_by_chat_id(message.chat.id, admin_to_user_step, target_uid)
     except Exception:
-        bot.reply_to(message, "❌ Invalid ID.", reply_markup=admin_kb())
+        bot.reply_to(message, "𓏴 Invalid ID.", reply_markup=admin_kb())
 
 def edit_price_step(message, pid):
     if message.from_user.id != ADMIN_ID:
@@ -3517,9 +3597,9 @@ def edit_price_step(message, pid):
             con.execute("UPDATE products SET price=?, custom_markup=? WHERE id=?", (new_p, round(new_p - api_b, 4), pid))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
-        bot.reply_to(message, f"✅ Price updated to <code>${new_p:.2f}</code>!", reply_markup=admin_kb())
+        bot.reply_to(message, f"✪ Price updated to <code>${new_p:.2f}</code>!", reply_markup=admin_kb())
     except Exception:
-        bot.reply_to(message, "❌ Invalid price.", reply_markup=admin_kb())
+        bot.reply_to(message, "𓏴 Invalid price.", reply_markup=admin_kb())
 
 def edit_stock_step(message, pid):
     if message.from_user.id != ADMIN_ID:
@@ -3530,9 +3610,9 @@ def edit_stock_step(message, pid):
             con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (stk, str(stk), pid))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
-        bot.reply_to(message, f"✅ Stock set to <code>{stk}</code>!", reply_markup=admin_kb())
+        bot.reply_to(message, f"✪ Stock set to <code>{stk}</code>!", reply_markup=admin_kb())
     except Exception:
-        bot.reply_to(message, "❌ Invalid integer.", reply_markup=admin_kb())
+        bot.reply_to(message, "𓏴 Invalid integer.", reply_markup=admin_kb())
 
 def edit_api_id_step(message, pid):
     if message.from_user.id != ADMIN_ID:
@@ -3544,7 +3624,7 @@ def edit_api_id_step(message, pid):
         con.execute("UPDATE products SET api_product_id=? WHERE id=?", (val, pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
-    bot.reply_to(message, "✅ API Product ID updated!", reply_markup=admin_kb())
+    bot.reply_to(message, "✪ API Product ID updated!", reply_markup=admin_kb())
 
 def edit_field(message, pid, field):
     if message.from_user.id != ADMIN_ID:
@@ -3554,18 +3634,18 @@ def edit_field(message, pid, field):
     else:
         p = get_product(pid)
         p_title = clean_product_title(p["title"]) if p else "Product"
-        val = f"📦 <b>{safe_html(p_title)}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n📝 {safe_html((message.text or '').strip())}"
+        val = f"✿ <b>{safe_html(p_title)}</b>\n━━━━━━━━━━━━━━━━━━━━\n\n✄ {safe_html((message.text or '').strip())}"
     with db() as con:
         con.execute(f"UPDATE products SET {field}=? WHERE id=?", (val, pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
-    bot.reply_to(message, "✅ Updated &amp; synced!", reply_markup=admin_kb())
+    bot.reply_to(message, "✪ Updated &amp; synced!", reply_markup=admin_kb())
 
 def broadcast_all_step(message):
     if message.from_user.id != ADMIN_ID:
         return
     if message.text and message.text.strip() == "/cancel":
-        return bot.reply_to(message, "❌ Cancelled.", reply_markup=admin_kb())
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     ok = fail = 0
     for uid in all_user_ids():
         try:
@@ -3573,7 +3653,7 @@ def broadcast_all_step(message):
             ok += 1
         except Exception:
             fail += 1
-    bot.reply_to(message, f"✅ Broadcast Done! Sent: {ok} | Failed: {fail}", reply_markup=admin_kb())
+    bot.reply_to(message, f"✪ Broadcast Done! Sent: {ok} | Failed: {fail}", reply_markup=admin_kb())
 
 # ============================================================
 #  BACKGROUND SCHEDULERS (30s API, 10m DAILY RATE, 60s SUPABASE)
