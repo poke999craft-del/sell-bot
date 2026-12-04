@@ -584,6 +584,10 @@ def ensure_extended_schema():
         con.execute("UPDATE products SET delivery_type='manual' WHERE delivery_type IS NULL AND api_product_id IS NULL")
         con.execute("UPDATE products SET delivery_type='auto' WHERE delivery_type IS NULL AND api_product_id IS NOT NULL")
 
+        folder_cols = [r["name"] for r in con.execute("PRAGMA table_info(custom_folders)").fetchall()]
+        if "parent_id" not in folder_cols:
+            con.execute("ALTER TABLE custom_folders ADD COLUMN parent_id INTEGER DEFAULT NULL")
+
         dep_cols = [r["name"] for r in con.execute("PRAGMA table_info(deposit_requests)").fetchall()]
         if "bdt_amount" not in dep_cols:
             con.execute("ALTER TABLE deposit_requests ADD COLUMN bdt_amount REAL DEFAULT 0.0")
@@ -894,20 +898,137 @@ def get_active_folders():
         return con.execute("SELECT * FROM custom_folders WHERE active=1 ORDER BY sort_order, id").fetchall()
 
 def ensure_folder_exists(folder_name: str) -> int:
-    fname = (folder_name or "OTHERS").strip()
-    with db() as con:
-        con.execute("INSERT OR IGNORE INTO custom_folders(name, sort_order, active) VALUES(?, 50, 1)", (fname,))
-        con.execute("UPDATE custom_folders SET active=1 WHERE name=?", (fname,))
-        row = con.execute("SELECT id FROM custom_folders WHERE name=?", (fname,)).fetchone()
-        con.commit()
-    if row:
-        supabase_sync_row_by_pk("custom_folders", "id", row["id"])
-        return row["id"]
-    return 0
+    # Legacy top-level helper (Pandora sync, Shop safety net): returns the
+    # folder id for the name, creating a top-level folder if missing.
+    # Names stay globally unique, so an existing sub-folder with this name
+    # is returned as-is.
+    fid, _err = create_folder(folder_name, None)
+    if fid:
+        return fid
+    row = get_folder_by_name(folder_name)
+    return row["id"] if row else 0
 
 def get_folder_by_id(fid: int):
     with db() as con:
         return con.execute("SELECT * FROM custom_folders WHERE id=?", (fid,)).fetchone()
+
+
+def get_child_folders(parent_id):
+    """Active sub-categories of parent_id (None = top level), in order."""
+    with db() as con:
+        if parent_id is None:
+            return con.execute(
+                "SELECT * FROM custom_folders WHERE active=1 AND parent_id IS NULL ORDER BY sort_order, id"
+            ).fetchall()
+        return con.execute(
+            "SELECT * FROM custom_folders WHERE active=1 AND parent_id=? ORDER BY sort_order, id",
+            (parent_id,),
+        ).fetchall()
+
+
+def get_folder_by_name(name):
+    with db() as con:
+        return con.execute(
+            "SELECT * FROM custom_folders WHERE name=?", ((name or "").strip(),)
+        ).fetchone()
+
+
+def create_folder(name, parent_id=None):
+    """Create a category under parent_id (None = top level).
+    Category names stay globally unique (existing table constraint).
+    Returns (fid, None) on success; (None, 'taken') when the name already
+    exists under a DIFFERENT parent; reuses the folder when it already
+    exists under the SAME parent."""
+    name = (name or "").strip()
+    if not name:
+        return None, "empty"
+    existing = get_folder_by_name(name)
+    if existing:
+        ex_parent = existing["parent_id"] if "parent_id" in existing.keys() else None
+        if (ex_parent or None) == (parent_id or None):
+            with db() as con:
+                con.execute("UPDATE custom_folders SET active=1 WHERE id=?", (existing["id"],))
+                con.commit()
+            supabase_sync_row_by_pk("custom_folders", "id", existing["id"])
+            return existing["id"], None
+        return None, "taken"
+    with db() as con:
+        cur = con.execute(
+            "INSERT INTO custom_folders(name, sort_order, active, parent_id) VALUES(?, 50, 1, ?)",
+            (name, parent_id),
+        )
+        fid = cur.lastrowid
+        con.commit()
+    supabase_sync_row_by_pk("custom_folders", "id", fid)
+    return fid, None
+
+
+def get_folder_path(fid):
+    """Folder rows from the top-level ancestor down to fid."""
+    path, seen = [], set()
+    cur = get_folder_by_id(fid) if fid else None
+    while cur and cur["id"] not in seen:
+        seen.add(cur["id"])
+        path.append(cur)
+        pid = cur["parent_id"] if "parent_id" in cur.keys() else None
+        cur = get_folder_by_id(pid) if pid else None
+    path.reverse()
+    return path
+
+
+def folder_path_str(fid):
+    rows = get_folder_path(fid)
+    return " › ".join(r["name"] for r in rows) if rows else ""
+
+
+def get_product_folder_id(p):
+    """Folder id for a product (linked by folder_name; names are unique)."""
+    fname = (p["folder_name"] or "").strip() if "folder_name" in p.keys() else ""
+    if not fname:
+        return None
+    row = get_folder_by_name(fname)
+    return row["id"] if row else None
+
+
+def product_path_str(p):
+    """Full category path for a product, or 'Direct' for top-level products."""
+    fid = get_product_folder_id(p)
+    return folder_path_str(fid) if fid else "Direct"
+
+
+def _descendant_ids(fid):
+    """fid plus all active descendant folder ids."""
+    ids, stack, seen = [], [fid], set()
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        ids.append(cur)
+        for child in get_child_folders(cur):
+            stack.append(child["id"])
+    return ids
+
+
+def folder_visible(fid, product_folder_names):
+    """True if fid holds products directly or in any sub-category.
+    product_folder_names: set of folder names holding active products
+    (precomputed by the caller so Shop rendering stays cheap)."""
+    for did in _descendant_ids(fid):
+        row = get_folder_by_id(did)
+        if row and row["name"] in product_folder_names:
+            return True
+    return False
+
+
+def folder_has_products(fid):
+    """True if fid or any descendant holds an active (non-Home) product."""
+    names = set()
+    for p in all_products(include_inactive=False):
+        fname = (p["folder_name"] or "").strip() if "folder_name" in p.keys() else ""
+        if fname and not (p["is_home"] == 1 if "is_home" in p.keys() else False):
+            names.add(fname)
+    return folder_visible(fid, names)
 
 def is_tx_used(tx_id: str) -> bool:
     with db() as con:
@@ -975,6 +1096,37 @@ def refresh_stock_count(pid: int):
         con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (n, str(n), pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
+
+def _download_txt_document(message):
+    """Download a .txt document sent by the admin.
+    Returns (text, None) on success, (None, 'only_txt') for a non-.txt
+    file, (None, 'download') when the file cannot be read. A message
+    caption (if any) is the caller's job to append as well."""
+    doc = message.document
+    fname = (doc.file_name or "").lower()
+    if not fname.endswith(".txt"):
+        return None, "only_txt"
+    try:
+        file_info = bot.get_file(doc.file_id)
+        data = bot.download_file(file_info.file_path)
+        return data.decode("utf-8", errors="replace"), None
+    except Exception as e:
+        log.warning(f"txt download failed: {e}")
+        return None, "download"
+
+
+def _draft_append(pid, text):
+    if (text or "").strip():
+        _STOCK_DRAFTS.setdefault(pid, []).append(text.strip())
+
+
+def _draft_text(pid):
+    return "\n".join(_STOCK_DRAFTS.get(pid, [])).strip()
+
+
+def _draft_clear(pid):
+    _STOCK_DRAFTS.pop(pid, None)
+
 
 def get_live_usdt_bdt_rate(force_refresh=False):
     manual_str = get_setting("manual_usdt_bdt_rate", "0").strip()
@@ -1425,6 +1577,10 @@ def language_select_kb():
         sbtn("বাংলা", callback_data="setlang:bn", style="success"),
         sbtn("English", callback_data="setlang:en", style="success"),
     )
+    # Prompt only, NOT a gate: join the announcement group "K".
+    # The Bangla/English buttons above stay tappable, and the force-join
+    # check for @DARK67HACK after language selection is unchanged.
+    kb.add(sbtn("Join Group", url="https://t.me/+nX_3ZO2JDYk2MzY1", style="success"))
     return kb
 
 def send_language_picker(chat_id, edit_msg_id=None):
@@ -1554,30 +1710,26 @@ def make_product_list_button(p) -> StyledInlineButton:
 
 def folders_kb(user_id: int):
     products = all_products(include_inactive=False)
-    active_folder_rows = get_active_folders()
     oos_mode = get_setting("out_of_stock_mode", "red")
 
-    folder_names_with_prods = set()
     home_products = []
+    product_folder_names = set()
     for p in products:
         if oos_mode == "hide" and not product_in_stock(p):
             continue
-        stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
         _folder = (p["folder_name"] or "").strip() if "folder_name" in p.keys() else ""
         if (not _folder) or ("is_home" in p.keys() and p["is_home"] == 1):
             # Direct product: no category (folder_name NULL) or put on Home.
             home_products.append(p)
         else:
-            f_cat = get_product_category(p["title"], p["folder_name"], p["category_raw"] if "category_raw" in p.keys() else None)
-            folder_names_with_prods.add(f_cat)
+            product_folder_names.add(_folder)
 
-    ordered_folders = [f_row for f_row in active_folder_rows if f_row["name"] in folder_names_with_prods]
-    existing_names = {r["name"] for r in ordered_folders}
-    for fname in sorted(folder_names_with_prods):
-        if fname not in existing_names:
-            ensure_folder_exists(fname)
-    if len(existing_names) < len(folder_names_with_prods):
-        ordered_folders = [r for r in get_active_folders() if r["name"] in folder_names_with_prods]
+    # Legacy safety: a product whose folder row is missing gets a top-level folder.
+    for fname in sorted(product_folder_names):
+        ensure_folder_exists(fname)
+
+    # Top-level categories that hold products directly or in any sub-category.
+    ordered_folders = [f for f in get_child_folders(None) if folder_visible(f["id"], product_folder_names)]
 
     kb = types.InlineKeyboardMarkup(row_width=2)
     pair = []
@@ -1605,11 +1757,21 @@ def folders_kb(user_id: int):
 
 def products_in_cat_kb(user_id: int, folder_id: int):
     f_row = get_folder_by_id(folder_id)
-    cat_name = f_row["name"] if f_row else "OTHERS"
+    cat_name = folder_path_str(folder_id) if f_row else "OTHERS"
     products = all_products(include_inactive=False)
     oos_mode = get_setting("out_of_stock_mode", "red")
 
+    product_folder_names = set()
+    for p in products:
+        _folder = (p["folder_name"] or "").strip() if "folder_name" in p.keys() else ""
+        if _folder and not (p["is_home"] == 1 if "is_home" in p.keys() else False):
+            product_folder_names.add(_folder)
+
     kb = types.InlineKeyboardMarkup(row_width=1)
+    # Sub-categories first (only ones holding products, directly or deeper).
+    for child in get_child_folders(folder_id):
+        if folder_visible(child["id"], product_folder_names):
+            kb.add(sbtn(f"{child['name']}", callback_data=f"cat:{child['id']}", style="success"))
     count = 0
     for p in products:
         if "is_home" in p.keys() and p["is_home"] == 1:
@@ -1617,12 +1779,17 @@ def products_in_cat_kb(user_id: int, folder_id: int):
         if "folder_name" in p.keys() and not (p["folder_name"] or "").strip():
             continue  # direct product — shown on the Shop top level, not in a folder
         p_cat = get_product_category(p["title"], p["folder_name"], p["category_raw"] if "category_raw" in p.keys() else None)
-        if p_cat == cat_name:
+        if p_cat == (f_row["name"] if f_row else "OTHERS"):
             if oos_mode == "hide" and not product_in_stock(p):
                 continue
             kb.add(make_product_list_button(p))
             count += 1
-    kb.add(sbtn(t(user_id, "btn_back_cats"), plain=True, callback_data="shop_folders", style="success"))
+    # Back goes up one level (parent category) or to the Shop top level.
+    parent_id = f_row["parent_id"] if f_row and "parent_id" in f_row.keys() else None
+    if parent_id:
+        kb.add(sbtn(t(user_id, "btn_back_cats"), plain=True, callback_data=f"cat:{parent_id}", style="success"))
+    else:
+        kb.add(sbtn(t(user_id, "btn_back_cats"), plain=True, callback_data="shop_folders", style="success"))
     kb.add(sbtn(t(user_id, "btn_back_main"), plain=True, callback_data="main", style="success"))
     return kb, cat_name, count
 
@@ -2294,6 +2461,54 @@ def handle_unexpected_media(message):
 # ============================================================
 #  PRODUCT VIEW & WALLET PURCHASE
 # ============================================================
+def _split_long_text(text, limit=4000):
+    """Split text into chunks of at most `limit` chars, breaking at line
+    boundaries (a single over-long line is hard-split)."""
+    chunks, cur = [], ""
+    for line in (text or "").split("\n"):
+        if len(cur) + len(line) + 1 > limit and cur:
+            chunks.append(cur)
+            cur = ""
+        while len(line) > limit:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        chunks.append(cur)
+    return chunks or [""]
+
+
+def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_id=None, reply_markup=None):
+    """Send the order-delivered confirmation. `pieces` are raw delivery
+    strings (one stock piece each). A delivery longer than Telegram's
+    4096-char message limit is split into consecutive messages (by lines,
+    max 4000 chars each) after a short confirmation."""
+    deliv_text = "\n".join(f"<code>{safe_html(piece)}</code>" for piece in pieces)
+    full = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=deliv_text)
+    if len(full) <= 4000:
+        if edit_msg_id:
+            try:
+                return bot.edit_message_text(full, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
+            except Exception:
+                pass
+        return bot.send_message(chat_id, full, reply_markup=reply_markup, parse_mode="HTML")
+    note = "✙ Delivery sent below in parts:" if not is_bn(user_id) else "✙ ডেলিভারি নিচে ভাগ করে পাঠানো হলো:"
+    head = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=note)
+    if edit_msg_id:
+        try:
+            bot.edit_message_text(head, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
+        except Exception:
+            bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
+    else:
+        bot.send_message(chat_id, head, reply_markup=reply_markup, parse_mode="HTML")
+    for piece in pieces:
+        for chunk in _split_long_text(piece, 4000):
+            bot.send_message(chat_id, f"<code>{safe_html(chunk)}</code>", parse_mode="HTML")
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("prod:") or c.data.startswith("qty:"))
 def cb_product(call):
     if not require_verified_call(call):
@@ -2458,9 +2673,11 @@ def cb_buy_bal(call):
         sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
         sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
     )
-    return bot.edit_message_text(
-        t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
-        call.message.chat.id, call.message.message_id, reply_markup=u_kb, parse_mode="HTML",
+    # Long pieces (>4096 chars) are split into consecutive messages.
+    return _send_delivery_message(
+        call.message.chat.id, uid, order_code,
+        safe_html(clean_product_title(p["title"])), qty, pieces,
+        edit_msg_id=call.message.message_id, reply_markup=u_kb,
     )
 
 
@@ -2794,6 +3011,7 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"Type: <code>{dtype.upper()}</code> | Unsold pieces: <code>{unsold}</code> | stock_int: <code>{p['stock_int']}</code>\n\n"
         "One piece = one text block (link + Gmail + password together is ONE piece).\n"
+        "Send several messages / .txt files for one piece — they join into one.\n"
         "Each piece sells ONCE and is never resold."
     )
     if msg_id:
@@ -2803,43 +3021,92 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
 
 
 def stock_add1_step(message, pid, token=None):
+    """One-by-one stock: the admin sends text message(s) and/or .txt
+    document(s); each is APPENDED to a draft piece. Done (/done or the
+    Done button) saves the whole draft as ONE piece. Cancel discards it.
+    This is what makes a long text + a long link sent as two messages
+    become one buyable piece instead of two half pieces."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
         return
     if message.text and message.text.strip() == "/done":
         _flow_end()
-        _announce_pending_stock(pid)
+        draft = _draft_text(pid)
+        _draft_clear(pid)
+        if not draft:
+            _STOCK_ANNOUNCE_PENDING.pop(pid, None)
+            return show_stock_mgr(message.chat.id, pid)
+        add_stock_pieces(pid, [draft])
+        announce_product(pid, added=1)
+        bot.reply_to(message, f"✙ Piece saved (1 piece). Unsold now: <code>{count_unsold_stock(pid)}</code>.")
         return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
+        _draft_clear(pid)
         _STOCK_ANNOUNCE_PENDING.pop(pid, None)
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    txt = (message.text or "").strip()
-    if not txt:
-        bot.reply_to(message, "✄ Empty piece — send the stock text, or /done to finish.", reply_markup=_cancel_kb())
-        return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
-    add_stock_pieces(pid, [txt])
-    _STOCK_ANNOUNCE_PENDING[pid] = _STOCK_ANNOUNCE_PENDING.get(pid, 0) + 1
-    bot.reply_to(message, f"✙ Piece added. Unsold now: <code>{count_unsold_stock(pid)}</code>. Send another piece, or /done to finish.", reply_markup=_cancel_kb())
+    if message.document:
+        text, err = _download_txt_document(message)
+        if err == "only_txt":
+            bot.reply_to(message, "✄ Only .txt files are supported for stock. Send a .txt file, text, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+        if err:
+            bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+        if message.caption:
+            _draft_append(pid, message.caption)
+        _draft_append(pid, text)
+    else:
+        txt = (message.text or "").strip()
+        if not txt:
+            bot.reply_to(message, "✄ Empty — send the stock text or a .txt file, or /done to finish.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
+        _draft_append(pid, txt)
+    n_chars = len(_draft_text(pid))
+    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars so far. Send more text / a .txt file, or /done to save it as ONE piece.", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, stock_add1_step, pid, token)
 
-
 def stock_bulk_step(message, pid, token=None):
+    """Bulk stock: each non-empty line = one piece. Accepts text pastes AND
+    .txt files; several messages/files accumulate until Done."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
         return
+    if message.text and message.text.strip() == "/done":
+        _flow_end()
+        pieces = _STOCK_BULK_PENDING.pop(pid, [])
+        n = add_stock_pieces(pid, pieces)
+        if n > 0:
+            announce_product(pid, added=n)
+        bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
+        return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
+        _STOCK_BULK_PENDING.pop(pid, None)
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    txt = (message.text or "").strip()
-    if not txt:
-        bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /cancel.", reply_markup=_cancel_kb())
+    pieces = []
+    if message.document:
+        text, err = _download_txt_document(message)
+        if err == "only_txt":
+            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or paste the pieces (one per line), or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
+        if err:
+            bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
+        if message.caption:
+            pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
+        pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    else:
+        txt = (message.text or "").strip()
+        if not txt:
+            bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
+        pieces = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    if not pieces:
+        bot.reply_to(message, "✄ No pieces in that — send the pieces (one per line), or /done.", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
-    n = add_stock_pieces(pid, txt.splitlines())
-    _flow_end()
-    if n > 0:
-        announce_product(pid, added=n)
-    bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
-    show_stock_mgr(message.chat.id, pid)
-
+    _STOCK_BULK_PENDING.setdefault(pid, []).extend(pieces)
+    total = len(_STOCK_BULK_PENDING[pid])
+    bot.reply_to(message, f"✙ {len(pieces)} pieces queued (<code>{total}</code> total). Send more, or /done to save.", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
 
 def manual_deliver_draft_step(message, oid, token=None):
     """Manual delivery: admin types the delivery; it is held as a draft for Verify."""
@@ -2942,10 +3209,11 @@ def cb_manual_verify_flow(call):
         refresh_stock_count(pid)
         clear_user_session(ADMIN_ID)
         try:
-            bot.send_message(
-                o["user_id"],
-                t(o["user_id"], "order_delivered", code=o["order_code"], title=safe_html(clean_product_title(o["product_title"])), qty=int(o["quantity"] or 1), deliv=content),
-                reply_markup=main_menu_kb(o["user_id"]), parse_mode="HTML",
+            _send_delivery_message(
+                o["user_id"], o["user_id"], o["order_code"],
+                safe_html(clean_product_title(o["product_title"])),
+                int(o["quantity"] or 1), [content],
+                reply_markup=main_menu_kb(o["user_id"]),
             )
         except Exception:
             pass
@@ -2963,6 +3231,7 @@ def cb_manual_verify_flow(call):
 
 @bot.callback_query_handler(func=lambda c: c.data and (
     c.data.startswith("adm:stock_") or c.data.startswith("adm:addtype:")
+    or c.data.startswith("adm:addstock:")
 ))
 def cb_stock_mgr(call):
     """Stock manager + add-product type picker (admin only)."""
@@ -2986,12 +3255,19 @@ def cb_stock_mgr(call):
             call.message.chat.id, call.message.message_id, parse_mode="HTML",
         )
         if dtype == "auto":
-            bot.send_message(
-                call.message.chat.id,
-                "✙ <b>ধাপ ৪/৫ (AUTO):</b> স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b> (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। না থাকলে <code>skip</code> লিখুন:",
-                reply_markup=_cancel_kb(), parse_mode="HTML",
+            kb = types.InlineKeyboardMarkup(row_width=1)
+            kb.add(
+                sbtn("✙ One Piece — long text + link (multi-message)", style="success", callback_data="adm:addstock:one"),
+                sbtn("✙ Bulk Pieces — one line = one piece", style="success", callback_data="adm:addstock:bulk"),
+                sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"),
             )
-            bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_stock_bulk, sess)
+            bot.edit_message_text(
+                "✙ <b>ধাপ ৪/৫ (AUTO):</b> স্টক কিভাবে দিবেন?\n\n"
+                "<b>ONE PIECE</b> — একটা লম্বা পিস (টেক্সট + লিঙ্ক), কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন — সব মিলে ONE PIECE হবে\n"
+                "<b>BULK</b> — অনেক পিস একবারে, প্রতি লাইনে একটা পিস",
+                call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
+            )
+            return
         else:
             # Manual: no stock upfront, folder already chosen — create it now.
             sess["pieces"] = []
@@ -2999,24 +3275,75 @@ def cb_stock_mgr(call):
             _create_addprod_product(call.message.chat.id, sess)
         return
 
+    if data.startswith("adm:addstock:"):
+        _stype, sess = get_user_session(ADMIN_ID)
+        sess = sess if (_stype == "addprod" and isinstance(sess, dict) and sess.get("flow_token")) else {}
+        if not sess:
+            bot.answer_callback_query(call.id, "Session expired — start again.")
+            return
+        if data == "adm:addstock:done":
+            bot.answer_callback_query(call.id)
+            if not _flow_ok("addprod", sess.get("flow_token")):
+                return
+            return _addprod_stock_finish(call.message.chat.id, sess)
+        mode = data.split(":")[2]
+        sess["stock_mode"] = mode
+        sess["pieces"] = []
+        sess["chunks"] = []
+        set_user_session(ADMIN_ID, "addprod", sess)
+        bot.answer_callback_query(call.id)
+        kb = types.InlineKeyboardMarkup()
+        kb.add(sbtn("✙ Done", style="success", callback_data="adm:addstock:done"))
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+        if mode == "one":
+            prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — ONE PIECE):</b> পিসটা পাঠান — টেক্সট, লিঙ্ক, Gmail, পাসওয়ার্ড একসাথে। "
+                      "লম্বা হলে কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন, সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:")
+            handler = addprod_step_stock_one
+        else:
+            prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — BULK):</b> স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। "
+                      "শেষ হলে Done চাপুন বা <code>/done</code> লিখুন (স্টক না থাকলে <code>skip</code> লিখুন):")
+            handler = addprod_step_stock_bulk
+        bot.send_message(call.message.chat.id, prompt, reply_markup=kb, parse_mode="HTML")
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, handler, sess)
+        return
+
     pid = int(data.split(":")[2])
+    if data.startswith("adm:stock_done:"):
+        bot.answer_callback_query(call.id)
+        _flow_end()
+        pieces = _STOCK_BULK_PENDING.pop(pid, [])
+        n = add_stock_pieces(pid, pieces)
+        if n > 0:
+            announce_product(pid, added=n)
+        bot.send_message(call.message.chat.id, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
+        return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_mgr:"):
         bot.answer_callback_query(call.id)
         _flow_end()
+        # Done for a one-by-one session: save the draft as ONE piece first.
+        draft = _draft_text(pid)
+        _draft_clear(pid)
+        if draft:
+            add_stock_pieces(pid, [draft])
+            announce_product(pid, added=1)
         _announce_pending_stock(pid)
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
         bot.answer_callback_query(call.id)
-        _STOCK_ANNOUNCE_PENDING[pid] = 0
+        _draft_clear(pid)
         kb = types.InlineKeyboardMarkup()
         kb.add(sbtn("𓏴 Done", style="danger", callback_data=f"adm:stock_mgr:{pid}"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
-        bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। শেষ হলে <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
+        bot.send_message(call.message.chat.id, "✙ একটি স্টক পিস পাঠান (লিংক + Gmail + পাসওয়ার্ড একসাথে একটা পিস)। লম্বা পিস হলে কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন — সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid, _tok)
     if data.startswith("adm:stock_bulk:"):
         bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো একবারে পেস্ট করুন — <b>প্রতি লাইনে একটা পিস</b>। বাতিল করতে <code>/cancel</code>:", reply_markup=_cancel_kb(), parse_mode="HTML")
+        _STOCK_BULK_PENDING[pid] = []
+        kb = types.InlineKeyboardMarkup()
+        kb.add(sbtn("✙ Done", style="success", callback_data=f"adm:stock_done:{pid}"))
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+        bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid, _tok)
     if data.startswith("adm:stock_list:"):
@@ -3151,6 +3478,8 @@ def cb_admin(call):
         # A cancelled one-by-one stock session is not announced either.
         clear_user_session(ADMIN_ID)
         _STOCK_ANNOUNCE_PENDING.clear()
+        _STOCK_DRAFTS.clear()
+        _STOCK_BULK_PENDING.clear()
         try:
             bot.edit_message_text("𓏴 Cancelled.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         except Exception:
@@ -3356,14 +3685,16 @@ def cb_admin(call):
         prods = all_products(include_inactive=False)
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(sbtn("✙ Add New Product (Step-by-Step)", style="success", callback_data="adm:addprod"))
+        lines = ["✿ <b>Products &amp; Descriptions Manager</b>"]
         for p in prods[:45]:
             pr_val = float(p["price"]) if p["price"] is not None else 0.0
             dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
             stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
             tag = "Manual" if dtype == "manual" else f"Stock: {stk}"
             kb.add(make_stock_button(f"{clean_product_title(p['title'])[:24]} | ${pr_val:.2f} | {tag}", dtype == "manual" or stk > 0, callback_data=f"adm:edit:{p['id']}"))
+            lines.append(f"• {safe_html(clean_product_title(p['title'])[:28])} → <code>{safe_html(product_path_str(p))}</code>")
         kb.add(sbtn("Back to Admin", callback_data="adm:back_edit", style="success"))
-        bot.edit_message_text("✿ <b>Products &amp; Descriptions Manager</b>", call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        bot.edit_message_text("\n".join(lines), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     # Guided Step-by-Step New Product Wizard — first pick DIRECT or CATEGORY.
     elif action == "addprod":
@@ -3395,12 +3726,27 @@ def cb_admin(call):
         _stype, _sess = get_user_session(ADMIN_ID)
         if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
             return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
-        kb = types.InlineKeyboardMarkup(row_width=2)
-        for f in get_active_folders()[:24]:
-            kb.add(sbtn(f"{f['name']}", callback_data=f"adm:addprod_cat:{f['id']}", style="success"))
-        kb.add(sbtn("✙ New Category", style="success", callback_data="adm:addprod_catnew"))
-        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
-        bot.edit_message_text("✿ ক্যাটাগরি বেছে নিন:", call.message.chat.id, call.message.message_id, reply_markup=kb)
+        bot.edit_message_text("✿ ক্যাটাগরি বেছে নিন:", call.message.chat.id, call.message.message_id, reply_markup=_addprod_cat_kb(0))
+
+    elif action.startswith("addprod_catnav:"):
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        fid = int(action.split(":")[1])
+        f_row = get_folder_by_id(fid)
+        if not f_row:
+            return bot.answer_callback_query(call.id, "Category not found.")
+        bot.edit_message_text(f"✿ <b>{safe_html(folder_path_str(fid))}</b> — ভিতরের ক্যাটাগরি বেছে নিন, বা এখানেই প্রোডাক্ট যোগ করুন:", call.message.chat.id, call.message.message_id, reply_markup=_addprod_cat_kb(fid), parse_mode="HTML")
+
+    elif action.startswith("addprod_catback:"):
+        _stype, _sess = get_user_session(ADMIN_ID)
+        if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
+            return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
+        parent_id = int(action.split(":")[1])
+        if parent_id:
+            bot.edit_message_text(f"✿ <b>{safe_html(folder_path_str(parent_id))}</b> — ভিতরের ক্যাটাগরি বেছে নিন, বা এখানেই প্রোডাক্ট যোগ করুন:", call.message.chat.id, call.message.message_id, reply_markup=_addprod_cat_kb(parent_id), parse_mode="HTML")
+        else:
+            bot.edit_message_text("✿ ক্যাটাগরি বেছে নিন:", call.message.chat.id, call.message.message_id, reply_markup=_addprod_cat_kb(0))
 
     elif action.startswith("addprod_cat:"):
         _stype, _sess = get_user_session(ADMIN_ID)
@@ -3414,11 +3760,14 @@ def cb_admin(call):
         set_user_session(ADMIN_ID, "addprod", _sess)
         _send_addprod_title_prompt(call.message.chat.id, _tok)
 
-    elif action == "addprod_catnew":
+    elif action.startswith("addprod_catnew:"):
         _stype, _sess = get_user_session(ADMIN_ID)
         if _stype != "addprod" or not isinstance(_sess, dict) or not _sess.get("flow_token"):
             return bot.edit_message_text("𓏴 Session expired — start again.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         _tok = _sess["flow_token"]
+        parent_id = int(action.split(":")[1])
+        _sess["newcat_parent"] = parent_id if parent_id else None
+        set_user_session(ADMIN_ID, "addprod", _sess)
         bot.edit_message_text("✿ নতুন ক্যাটাগরির নাম লিখে পাঠান:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_newcat_step, _tok)
 
@@ -3451,6 +3800,7 @@ def cb_admin(call):
         bot.edit_message_text(
             f"✿ <b>{safe_html(clean_product_title(p['title']))}</b>\n"
             f"🃜 Price: <code>${pr_val:.2f}</code> | ✙ Stock: <code>{stk}</code> | Type: <code>{dtype.upper()}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
+            f"✿ Path: <code>{safe_html(product_path_str(p))}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n{clean_product_info(p['info_text'])[:600]}",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML"
         )
@@ -3539,7 +3889,7 @@ def cb_admin(call):
         pid = int(action.split(":")[1])
         kb = types.InlineKeyboardMarkup(row_width=2)
         for f in get_active_folders()[:24]:
-            kb.add(sbtn(f["name"], callback_data=f"adm:setfolder:{pid}:{f['id']}", style="success"))
+            kb.add(sbtn(folder_path_str(f["id"]), plain=True, callback_data=f"adm:setfolder:{pid}:{f['id']}", style="success"))
         kb.row(sbtn(" Back", callback_data=f"adm:edit:{pid}", style="success"))
         bot.edit_message_text("✿ Select folder:", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
@@ -3566,17 +3916,44 @@ def cb_admin(call):
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.row(sbtn("✙ Add New Folder", callback_data="adm:folder_add", style="success"))
         for f in get_active_folders()[:24]:
-            kb.add(sbtn(f"✄ {f['name']}", callback_data=f"adm:folder_del:{f['id']}", style="danger"))
+            kb.add(sbtn(f"✄ {folder_path_str(f['id'])}", plain=True, callback_data=f"adm:folder_del:{f['id']}", style="danger"))
         kb.row(sbtn(" Back", callback_data="adm:back_edit", style="success"))
         bot.edit_message_text("✿ <b>Manage Categories</b>", call.message.chat.id, call.message.message_id, reply_markup=kb)
 
     elif action == "folder_add":
-        _tok = _flow_begin("folder_flow", {})
-        bot.edit_message_text("✿ Send new Category name:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.edit_message_text("✿ নতুন ক্যাটাগরি কোথায় যোগ করবেন?", call.message.chat.id, call.message.message_id, reply_markup=_folder_where_kb(0))
+
+    elif action.startswith("folder_add_nav:"):
+        fid = int(action.split(":")[1])
+        f_row = get_folder_by_id(fid)
+        if not f_row:
+            return bot.answer_callback_query(call.id, "Category not found.")
+        bot.edit_message_text(f"✿ <b>{safe_html(folder_path_str(fid))}</b> — কোথায় যোগ করবেন?", call.message.chat.id, call.message.message_id, reply_markup=_folder_where_kb(fid), parse_mode="HTML")
+
+    elif action.startswith("folder_add_back:"):
+        parent_id = int(action.split(":")[1])
+        if parent_id:
+            bot.edit_message_text(f"✿ <b>{safe_html(folder_path_str(parent_id))}</b> — কোথায় যোগ করবেন?", call.message.chat.id, call.message.message_id, reply_markup=_folder_where_kb(parent_id), parse_mode="HTML")
+        else:
+            bot.edit_message_text("✿ নতুন ক্যাটাগরি কোথায় যোগ করবেন?", call.message.chat.id, call.message.message_id, reply_markup=_folder_where_kb(0))
+
+    elif action.startswith("folder_add_here:"):
+        parent_id = int(action.split(":")[1])
+        _tok = _flow_begin("folder_flow", {"parent_id": parent_id if parent_id else None})
+        where = folder_path_str(parent_id) if parent_id else "Top level"
+        bot.edit_message_text(f"✿ Send new Category name (inside <b>{safe_html(where)}</b>):", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb(), parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, folder_add_step, _tok)
 
     elif action.startswith("folder_del:"):
         fid = int(action.split(":")[1])
+        if get_child_folders(fid):
+            bot.answer_callback_query(call.id, "✄ Cannot delete — it has sub-categories. Delete them first.", show_alert=True)
+            call.data = "adm:folders_mgr"
+            return cb_admin(call)
+        if folder_has_products(fid):
+            bot.answer_callback_query(call.id, "✄ Cannot delete — it has products. Move or delete them first.", show_alert=True)
+            call.data = "adm:folders_mgr"
+            return cb_admin(call)
         with db() as con:
             con.execute("UPDATE custom_folders SET active=0 WHERE id=?", (fid,))
             con.commit()
@@ -3662,6 +4039,44 @@ def cb_admin(call):
         show_admin_panel(call.message.chat.id)
 
 # ---------------- STEP-BY-STEP NEW PRODUCT WIZARD ----------------
+def _addprod_cat_kb(parent_id):
+    """Category picker for the add-product wizard at parent_id (0 = top).
+    A folder with children drills in; a leaf folder is picked directly.
+    'Add Product Here' picks the current level."""
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for f in get_child_folders(parent_id if parent_id else None):
+        if get_child_folders(f["id"]):
+            kb.add(sbtn(f"{f['name']}", callback_data=f"adm:addprod_catnav:{f['id']}", style="success"))
+        else:
+            kb.add(sbtn(f"{f['name']}", callback_data=f"adm:addprod_cat:{f['id']}", style="success"))
+    if parent_id:
+        kb.add(sbtn("✿ Add Product Here", style="success", callback_data=f"adm:addprod_cat:{parent_id}"))
+        kb.add(sbtn("✙ New Category Here", style="success", callback_data=f"adm:addprod_catnew:{parent_id}"))
+        parent_row = get_folder_by_id(parent_id)
+        back_to = parent_row["parent_id"] if parent_row and "parent_id" in parent_row.keys() and parent_row["parent_id"] else 0
+        kb.add(sbtn(" Back", callback_data=f"adm:addprod_catback:{back_to}", style="success"))
+    else:
+        kb.add(sbtn("✙ New Category", style="success", callback_data="adm:addprod_catnew:0"))
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+    return kb
+
+
+def _folder_where_kb(parent_id):
+    """Where-picker for Add Category: drill into a category or pick this level."""
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for f in get_child_folders(parent_id if parent_id else None):
+        kb.add(sbtn(f"{f['name']}", callback_data=f"adm:folder_add_nav:{f['id']}", style="success"))
+    if parent_id:
+        kb.add(sbtn("✙ Add Here", style="success", callback_data=f"adm:folder_add_here:{parent_id}"))
+        parent_row = get_folder_by_id(parent_id)
+        back_to = parent_row["parent_id"] if parent_row and "parent_id" in parent_row.keys() and parent_row["parent_id"] else 0
+        kb.add(sbtn(" Back", callback_data=f"adm:folder_add_back:{back_to}", style="success"))
+    else:
+        kb.add(sbtn("✿ Top Level", style="success", callback_data="adm:folder_add_here:0"))
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+    return kb
+
+
 def folder_add_step(message, token):
     if message.from_user.id != ADMIN_ID or not _flow_ok("folder_flow", token):
         return
@@ -3672,7 +4087,12 @@ def folder_add_step(message, token):
     if not name:
         bot.reply_to(message, "𓏴 Empty name — send the category name, or tap Cancel below.", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, folder_add_step, token)
-    ensure_folder_exists(name)
+    _stype, _sess = get_user_session(ADMIN_ID)
+    parent_id = _sess.get("parent_id") if (_stype == "folder_flow" and isinstance(_sess, dict)) else None
+    _fid, err = create_folder(name, parent_id)
+    if err == "taken":
+        bot.reply_to(message, "✄ A category with this name already exists elsewhere — send another name, or tap Cancel below.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, folder_add_step, token)
     _flow_end()
     bot.reply_to(message, "✪ Added!", reply_markup=admin_kb())
 
@@ -3697,8 +4117,12 @@ def addprod_newcat_step(message, token):
     if not name:
         bot.reply_to(message, "𓏴 Empty name — send the category name, or tap Cancel below.", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_newcat_step, token)
-    ensure_folder_exists(name)
     _stype, _sess = get_user_session(ADMIN_ID)
+    parent_id = _sess.get("newcat_parent") if (_stype == "addprod" and isinstance(_sess, dict)) else None
+    _fid, err = create_folder(name, parent_id)
+    if err == "taken":
+        bot.reply_to(message, "✄ A category with this name already exists elsewhere — send another name, or tap Cancel below.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_newcat_step, token)
     if _stype == "addprod" and isinstance(_sess, dict):
         _sess["folder"] = name
         set_user_session(ADMIN_ID, "addprod", _sess)
@@ -3760,30 +4184,89 @@ def addprod_step_desc(message, data):
         parse_mode="HTML",
     )
 
+def addprod_step_stock_one(message, data):
+    """AUTO wizard, ONE PIECE mode: text / .txt chunks accumulate into ONE piece."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    if message.text and message.text.strip() == "/done":
+        return _addprod_stock_finish(message.chat.id, data)
+    if message.document:
+        text, err = _download_txt_document(message)
+        if err == "only_txt":
+            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or text, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
+        if err:
+            bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
+        if message.caption:
+            data.setdefault("chunks", []).append(message.caption.strip())
+        data.setdefault("chunks", []).append((text or "").strip())
+    else:
+        txt = (message.text or "").strip()
+        if not txt:
+            bot.reply_to(message, "✄ Empty — send the piece text or a .txt file, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
+        data.setdefault("chunks", []).append(txt)
+    set_user_session(ADMIN_ID, "addprod", data)
+    n_chars = len("\n".join(data.get("chunks", [])))
+    bot.reply_to(message, f"✙ Draft piece: <code>{n_chars}</code> chars so far. Send more, or /done to finish.", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_one, data)
+
+
 def addprod_step_stock_bulk(message, data):
-    """AUTO products: collect stock pieces — one line = one piece."""
+    """AUTO wizard, BULK mode: each non-empty line = one piece; several
+    messages / .txt files accumulate until Done."""
     if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    txt = (message.text or "").strip()
-    pieces = []
-    if txt.lower() != "skip" and txt:
-        pieces = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-    data["pieces"] = pieces
-    data["stock"] = len(pieces)
-    # Folder was already chosen up front — create the product now.
-    addprod_step_finish(message, data)
+    if message.text and message.text.strip() == "/done":
+        return _addprod_stock_finish(message.chat.id, data)
+    if message.document:
+        text, err = _download_txt_document(message)
+        if err == "only_txt":
+            bot.reply_to(message, "✄ Only .txt files are supported. Send a .txt file or paste the pieces (one per line), or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
+        if err:
+            bot.reply_to(message, "✄ Could not read that file — try again, or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
+        pieces = []
+        if message.caption:
+            pieces += [ln.strip() for ln in message.caption.splitlines() if ln.strip()]
+        pieces += [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        data.setdefault("pieces", []).extend(pieces)
+    else:
+        txt = (message.text or "").strip()
+        if txt.lower() == "skip":
+            return _addprod_stock_finish(message.chat.id, data)
+        if not txt:
+            bot.reply_to(message, "✄ Nothing to add. Send the pieces (one per line), or /done.", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
+        data.setdefault("pieces", []).extend([ln.strip() for ln in txt.splitlines() if ln.strip()])
+    set_user_session(ADMIN_ID, "addprod", data)
+    total = len(data.get("pieces", []))
+    bot.reply_to(message, f"✙ {total} pieces queued. Send more, or /done to finish.", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
 
-def addprod_step_finish(message, data):
-    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
+
+def _addprod_stock_finish(chat_id, data):
+    """Create the wizard product from the accumulated stock draft.
+    ONE PIECE mode: all chunks joined into one piece. BULK mode: the
+    accumulated lines are the pieces. Folder was chosen up front."""
+    if not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
-    if message.text and message.text.strip() == "/cancel":
-        _flow_end()
-        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
-    _create_addprod_product(message.chat.id, data, reply_to=message)
-
+    mode = (data or {}).get("stock_mode", "bulk")
+    if mode == "one":
+        draft = "\n".join(c for c in (data.get("chunks") or []) if (c or "").strip()).strip()
+        data["pieces"] = [draft] if draft else []
+    else:
+        data["pieces"] = [p for p in (data.get("pieces") or []) if (p or "").strip()]
+    data["stock"] = len(data["pieces"])
+    _create_addprod_product(chat_id, data)
 
 # ============================================================
 #  ANNOUNCEMENT GROUP — auto-post new products + stock refills
@@ -3801,6 +4284,12 @@ ANNOUNCE_GROUP_KEY = "announce_group_id"
 # discards the pending count. In-memory only — a restart mid-session just
 # loses the pending announce, never the stock itself.
 _STOCK_ANNOUNCE_PENDING = {}
+# One-by-one stock drafts: pid -> list of text chunks (messages + .txt
+# files) that become ONE piece when the admin taps Done / sends /done.
+_STOCK_DRAFTS = {}
+# Bulk stock sessions: pid -> list of queued pieces (one line each),
+# saved when the admin taps Done / sends /done.
+_STOCK_BULK_PENDING = {}
 
 
 def get_announce_group_id():
@@ -3840,6 +4329,7 @@ def announce_product(pid, added=None):
     price = _announce_price_str(p["price"])
     dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
     lines = [f"<b>{safe_html(fancy(title))}</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    lines.append(f"✿ Category: <code>{safe_html(product_path_str(p))}</code>")
     if dtype == "manual":
         lines.append(f"⛃ Price: <code>{price}</code>")
         lines.append("✮ Type: Manual")
@@ -3931,7 +4421,7 @@ def _create_addprod_product(chat_id, data, reply_to=None):
         f"🃜 <b>দাম:</b> <code>${data['price']:.2f} USDT</code>\n"
         f"✙ <b>ধরন:</b> <code>{dtype.upper()}</code>\n"
         f"✙ <b>স্টক:</b> <code>{data.get('stock', 0)}</code> পিস\n"
-        f"✿ <b>ক্যাটাগরি:</b> {safe_html(_folder) if _folder else 'Direct (Shop)'}"
+        f"✿ <b>ক্যাটাগরি:</b> {safe_html(product_path_str(get_product(pid)))}"
     )
     if reply_to is not None:
         bot.reply_to(reply_to, _text, reply_markup=kb, parse_mode="HTML")
