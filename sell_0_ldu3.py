@@ -243,8 +243,8 @@ def deposit_menu_kb(uid, rate):
     kb.add(
         sbtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash", style="success"),
         sbtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad", style="success"),
-        sbtn(f"✪ Pay via Surokkha (Auto • 1$ = ৳{rate:.2f})", callback_data="dep_method:surokkha", style="success"),
-        sbtn("✪ Pay via Binance (Auto)", callback_data="dep_method:binance_auto", style="success"),
+        sbtn("✪ bKash / Nagad (Auto)", callback_data="dep_method:surokkha", style="success"),
+        sbtn("✪ Binance (Auto)", callback_data="dep_method:binance_auto", style="success"),
         sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
     return kb
