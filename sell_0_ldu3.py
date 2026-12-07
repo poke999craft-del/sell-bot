@@ -6,6 +6,7 @@
 # ============================================================
 import os
 import re
+import random
 import hmac
 import hashlib
 import time
@@ -85,9 +86,17 @@ BINANCE_POLL_TIMEOUT_S = 30 * 60  # stop polling after 30 minutes
 # Public inbox link shown above the delivered Gmail on Muse accounts
 YOPMAIL_URL = "https://yopmail.com/"
 
-# Referral reward (2026-12-06): $0.60 to the referrer when a referred
-# user completes their FIRST purchase (not on join).
-REFERRAL_REWARD = 0.60 
+# Referral rewards (2026-12-07 — replaces the old $0.60 first-purchase reward):
+# - $0.005 to the referrer when a referred user joins the group and verifies
+#   (10 completed refers = $0.05).
+# - 5% of every approved deposit by a referred user (bKash / Nagad / Binance
+#   all count — deposits are stored in USDT at the market rate, so BDT
+#   deposits count too).
+# - $10 bonus once when a referred user's total deposits reach $100.
+REFERRAL_JOIN_REWARD = 0.005
+REFERRAL_DEPOSIT_RATE = 0.05
+REFERRAL_MILESTONE_TOTAL = 100.0
+REFERRAL_MILESTONE_BONUS = 10.0
 
 # Mandatory Force-Join Channels (Both Strictly Enforced!)
 CHANNEL_1_URL = "https://t.me/DARK67HACK"
@@ -95,6 +104,9 @@ CHANNEL_1_ID = "@DARK67HACK"
 
 CHANNEL_2_URL = "https://t.me/DARK67HACK"
 CHANNEL_2_ID = "@DARK67HACK"
+
+# Announcement / support group "K" — first force-join gate (2026-12-07).
+GROUP_URL = "https://t.me/+nX_3ZO2JDYk2MzY1"
 
 # Stock Alert & Purchase Update Channels
 STOCK_CHANNEL_ID = "@DARK67HACK"
@@ -254,7 +266,7 @@ TR = {
         "btn_orders": "⚝ My Orders",
         "btn_wallet": "🃜 Wallet",
         "btn_chat": "✮𓏲ּ𝄢 Live Chat",
-        "btn_refer": "✿ Refer & Earn",
+        "btn_refer": "✿ Refer",
         "btn_support": "❆ Support",
         "btn_about": "ⓘ About",
         "btn_lang": "Language",
@@ -269,9 +281,9 @@ TR = {
         "processing": "𖣘 প্রসেস হচ্ছে...",
         "btn_verify": "✪ Verify Membership",
         "btn_join_ch1": "✪ Join @DARK67HACK",
-        "btn_join_ch2": "✪ Join @DARK67HACK",
-        "force_join": "✪ <b>অ্যাক্সেস সীমাবদ্ধ — দুইটি চ্যানেলে জয়েন করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবটটি ব্যবহার করতে অবশ্যই নিচের <b>দুইটি চ্যানেলেই</b> জয়েন থাকতে হবে:\n\n1. <b>@DARK67HACK</b> (স্টক ও অফার)\n2. <b>@DARK67HACK</b> (লাইভ পার্চেস আপডেট)\n\nদুইটি চ্যানেলে জয়েন করার পর নিচে <b>Verify Membership</b> বাটনে ক্লিক করুন",
-        "verify_fail": "আপনি এখনো @DARK67HACK এবং @DARK67HACK দুইটি চ্যানেলে জয়েন করেননি!",
+        "btn_join_group": "✪ Join Group",
+        "force_join": "✪ <b>অ্যাক্সেস সীমাবদ্ধ — প্রথমে গ্রুপে জয়েন করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবটটি ব্যবহার করতে অবশ্যই প্রথমে নিচের <b>গ্রুপে</b> জয়েন করুন, তারপর <b>@DARK67HACK</b> চ্যানেলে জয়েন করুন:\n\n1. <b>Group</b> (আপডেট ও সাপোর্ট)\n2. <b>@DARK67HACK</b> (স্টক ও অফার)\n\nদুইটাতে জয়েন করার পর নিচে <b>Verify Membership</b> বাটনে ক্লিক করুন — সাথে সাথে ভেরিফাই হয়ে যাবে",
+        "verify_fail": "আপনি এখনো গ্রুপ এবং @DARK67HACK চ্যানেলে জয়েন করেননি!",
         "verified_ok": "✪ <b>ভেরিফিকেশন সম্পন্ন হয়েছে!</b>",
         "main_menu": "স্বাগতম, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>NEXORA AI ও ডিজিটাল স্টোর</b> — ইনস্ট্যান্ট অটো ডেলিভারি\n\n<b>আপনার আইডি:</b> <code>{uid}</code>\n<b>মোট ব্যবহারকারী:</b> <code>{total_u:,}</code>\n<b>ওয়ালেট ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\nনিচ থেকে একটি অপশন বেছে নিন:",
         "shop_header": "✿ <b>সকল ক্যাটাগরি ও লাইভ স্টক</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\n\nযেকোনো ক্যাটাগরিতে ক্লিক করে অর্ডার করুন",
@@ -312,7 +324,7 @@ TR = {
         "btn_orders": "⚝ My Orders",
         "btn_wallet": "🃜 Wallet",
         "btn_chat": "✮𓏲ּ𝄢 Live Chat",
-        "btn_refer": "✿ Refer & Earn",
+        "btn_refer": "✿ Refer",
         "btn_support": "❆ Support",
         "btn_about": "ⓘ About",
         "btn_lang": "Language",
@@ -327,9 +339,9 @@ TR = {
         "processing": "𖣘 Processing...",
         "btn_verify": "✪ Verify Membership",
         "btn_join_ch1": "✪ Join @DARK67HACK",
-        "btn_join_ch2": "✪ Join @DARK67HACK",
-        "force_join": "✪ <b>𝐀𝐂𝐂𝐄𝐒𝐒 𝐑𝐄𝐒𝐓𝐑𝐈𝐂𝐓𝐄𝐃 — 𝐉𝐎𝐈𝐍 𝐁𝐎𝐓𝐇 𝐂𝐇𝐀𝐍𝐍𝐄𝐋𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\nTo use this bot you MUST join <b>both</b> channels below:\n\n1. <b>@DARK67HACK</b> (stock & offers)\n2. <b>@DARK67HACK</b> (live purchase updates)\n\nAfter joining both channels, tap <b>Verify Membership</b> below",
-        "verify_fail": "You have not joined @DARK67HACK and @DARK67HACK yet!",
+        "btn_join_group": "✪ Join Group",
+        "force_join": "✪ <b>𝐀𝐂𝐂𝐄𝐒𝐒 𝐑𝐄𝐒𝐓𝐑𝐈𝐂𝐓𝐄𝐃 — 𝐉𝐎𝐈𝐍 𝐓𝐇𝐄 𝐆𝐑𝐎𝐔𝐏 𝐅𝐈𝐑𝐒𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\nTo use this bot you MUST join the <b>group</b> first, then the <b>@DARK67HACK</b> channel:\n\n1. <b>Group</b> (updates & support)\n2. <b>@DARK67HACK</b> (stock & offers)\n\nAfter joining both, tap <b>Verify Membership</b> below — you will be verified instantly",
+        "verify_fail": "You have not joined the group and @DARK67HACK yet!",
         "verified_ok": "✪ <b>𝐕𝐄𝐑𝐈𝐅𝐈𝐂𝐀𝐓𝐈𝐎𝐍 𝐂𝐎𝐌𝐏𝐋𝐄𝐓𝐄!</b>",
         "main_menu": "𝐖𝐄𝐋𝐂𝐎𝐌𝐄, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐄𝐗𝐎𝐑𝐀 𝐀𝐈 & 𝐃𝐈𝐆𝐈𝐓𝐀𝐋 𝐒𝐓𝐎𝐑𝐄</b> — 𝐈𝐍𝐒𝐓𝐀𝐍𝐓 𝐀𝐔𝐓𝐎 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐘\n\n<b>𝐘𝐎𝐔𝐑 𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐔𝐒𝐄𝐑𝐒:</b> <code>{total_u:,}</code>\n<b>𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐆𝐑𝐄𝐄𝐍 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n𝐂𝐇𝐎𝐎𝐒𝐄 𝐀𝐍 𝐎𝐏𝐓𝐈𝐎𝐍 𝐁𝐄𝐋𝐎𝐖:",
         "shop_header": "✿ <b>𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 & 𝐋𝐈𝐕𝐄 𝐒𝐓𝐎𝐂𝐊</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>𝐆𝐑𝐄𝐄𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n\n𝐓𝐀𝐏 𝐀𝐍𝐘 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐘 𝐓𝐎 𝐎𝐑𝐃𝐄𝐑",
@@ -380,6 +392,7 @@ for _lcode, _dict in TR.items():
     BTN_ACTION_MAP[_with_work_icon(_dict["btn_about"])] = "about"
     BTN_ACTION_MAP[_with_work_icon(_dict["btn_lang"])] = "lang"
     BTN_ACTION_MAP[_with_work_icon(_dict["btn_add_bal"])] = "deposit"
+    BTN_ACTION_MAP[_with_work_icon(_dict["btn_refer"])] = "refer"
 
 MENU_BUTTON_TEXTS = set(BTN_ACTION_MAP.keys()) | {"/start", "/admin", "/cancel"}
 
@@ -622,9 +635,11 @@ def ensure_extended_schema():
             created_at      TEXT DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_stock_events_product ON stock_events(product_id);
-        -- Referrals (2026-12-06): $0.60 to the referrer on the referred
-        -- user's FIRST completed purchase (not on join). One row per
-        -- referred user (UNIQUE referred_id); reward paid once, ever.
+        # Referrals (2026-12-07 scheme): $0.005 to the referrer when a
+        # referred user joins the group and verifies; 5% of every approved
+        # deposit; $10 bonus once at $100 total deposits. One row per
+        # referred user (UNIQUE referred_id); join reward + milestone paid
+        # once, ever; deposit commission accrues per deposit.
         CREATE TABLE IF NOT EXISTS referrals (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             referrer_id     INTEGER NOT NULL,
@@ -645,6 +660,18 @@ def ensure_extended_schema():
             con.execute("ALTER TABLE users ADD COLUMN balance REAL DEFAULT 0.0")
         if "lang" not in user_cols:
             con.execute("ALTER TABLE users ADD COLUMN lang TEXT DEFAULT ''")
+        if "ref_code" not in user_cols:
+            con.execute("ALTER TABLE users ADD COLUMN ref_code TEXT DEFAULT NULL")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ref_code ON users(ref_code)")
+        # Referral scheme columns (2026-12-07): join reward / deposit
+        # totals / milestone flags live on the referrals row.
+        ref_cols = [r["name"] for r in con.execute("PRAGMA table_info(referrals)").fetchall()]
+        if "join_reward_paid" not in ref_cols:
+            con.execute("ALTER TABLE referrals ADD COLUMN join_reward_paid INTEGER DEFAULT 0")
+        if "deposit_total" not in ref_cols:
+            con.execute("ALTER TABLE referrals ADD COLUMN deposit_total REAL DEFAULT 0.0")
+        if "milestone_paid" not in ref_cols:
+            con.execute("ALTER TABLE referrals ADD COLUMN milestone_paid INTEGER DEFAULT 0")
 
         prod_cols = [r["name"] for r in con.execute("PRAGMA table_info(products)").fetchall()]
         if "price" not in prod_cols:
@@ -2008,7 +2035,7 @@ def language_select_kb():
     # Prompt only, NOT a gate: join the announcement group "K".
     # The Bangla/English buttons above stay tappable, and the force-join
     # check for @DARK67HACK after language selection is unchanged.
-    kb.add(sbtn("Join Group", url="https://t.me/+nX_3ZO2JDYk2MzY1", style="success"))
+    kb.add(sbtn("Join Group", url=GROUP_URL, style="success"))
     return kb
 
 def send_language_picker(chat_id, edit_msg_id=None):
@@ -2023,6 +2050,19 @@ def send_language_picker(chat_id, edit_msg_id=None):
     bot.send_message(chat_id, text, reply_markup=language_select_kb(), parse_mode="HTML")
 
 def check_join(user_id: int) -> bool:
+    # Group first (2026-12-07): the announcement group "K" is the first
+    # gate, @DARK67HACK channel second. The group id is auto-learned when
+    # the bot is added to the group (my_chat_member handler). Until the bot
+    # can actually see the group, the group check is skipped so the bot
+    # never locks everyone out.
+    gid = get_announce_group_id()
+    if gid:
+        try:
+            m = bot.get_chat_member(gid, user_id)
+            if m.status in ("left", "kicked"):
+                return False
+        except ApiTelegramException as e:
+            log.warning(f"Group join check skipped (bot not in group?): {e}")
     for chat_id in (CHANNEL_1_ID, CHANNEL_2_ID):
         try:
             m = bot.get_chat_member(chat_id, user_id)
@@ -2036,8 +2076,8 @@ def check_join(user_id: int) -> bool:
 def force_join_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
+        sbtn(t(user_id, "btn_join_group"), url=GROUP_URL, style="success"),
         sbtn(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL, style="success"),
-        sbtn(t(user_id, "btn_join_ch2"), url=CHANNEL_2_URL, style="success"),
         sbtn(t(user_id, "btn_verify"), style="success", callback_data="verify"),
     )
     return kb
@@ -2066,7 +2106,8 @@ def require_verified_call(call) -> bool:
 #  LOCALIZED MENUS & FULL GREEN / FULL RED PRODUCT BUTTONS
 # ============================================================
 def reply_menu_kb(user_id: int):
-    # Same buttons as the inline home menu (spec): 2x2 grid + Live Chat full-width.
+    # Same buttons as the inline home menu (spec): 2x2 grid, then Refer
+    # as the 5th button and Live Chat full-width below (2026-12-07).
     kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     kb.add(
         kbtn(t(user_id, "btn_shop")),
@@ -2074,11 +2115,13 @@ def reply_menu_kb(user_id: int):
         kbtn(t(user_id, "btn_add_bal")),
         kbtn(t(user_id, "btn_orders")),
     )
+    kb.add(kbtn(t(user_id, "btn_refer")))
     kb.add(kbtn(t(user_id, "btn_chat")))
     return kb
 
 def main_menu_kb(user_id: int):
-    # 2x2 grid: Shop / Wallet / Add Balance / My Orders, Live Chat full-width below (screenshot).
+    # 2x2 grid: Shop / Wallet / Add Balance / My Orders, Refer 5th and
+    # Live Chat full-width below (2026-12-07).
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
         sbtn(t(user_id, "btn_shop"), style="success", callback_data="shop_folders"),
@@ -2086,8 +2129,8 @@ def main_menu_kb(user_id: int):
         sbtn(t(user_id, "btn_add_bal"), callback_data="deposit_menu", style="success"),
         sbtn(t(user_id, "btn_orders"), callback_data="orders", style="success"),
     )
-    kb.add(sbtn(t(user_id, "btn_chat"), callback_data="live_chat", style="success"))
     kb.add(sbtn(t(user_id, "btn_refer"), callback_data="refer", style="success"))
+    kb.add(sbtn(t(user_id, "btn_chat"), callback_data="live_chat", style="success"))
     return kb
 
 def main_menu_text(user):
@@ -2316,10 +2359,7 @@ def cmd_start(message):
             except Exception:
                 buy_pid = None
         elif args[1].startswith("ref_"):
-            try:
-                ref_uid = int(args[1].split("_", 1)[1])
-            except Exception:
-                ref_uid = None
+            ref_uid = resolve_referral_code(args[1][4:])
     if ref_uid and is_new_user:
         record_referral_join(ref_uid, message.from_user.id)
 
@@ -2354,6 +2394,7 @@ def cb_set_lang(call):
         return send_force_join(call.message.chat.id, call.from_user.id)
 
     set_verified(call.from_user.id, 1)
+    maybe_pay_referral_join(call.from_user.id)
     try:
         bot.send_message(call.message.chat.id, t(call.from_user.id, "lang_saved"), reply_markup=reply_menu_kb(call.from_user.id))
     except Exception:
@@ -2441,6 +2482,8 @@ def handle_bottom_reply_buttons(message):
         show_user_orders_view(message.chat.id, uid)
     elif act == "chat":
         start_user_live_chat(message.chat.id, uid)
+    elif act == "refer":
+        bot.send_message(message.chat.id, refer_view_text(uid), reply_markup=refer_view_kb(uid), parse_mode="HTML")
     elif act == "support":
         kb = types.InlineKeyboardMarkup(row_width=1)
         kb.add(
@@ -2461,6 +2504,7 @@ def cb_verify(call):
     bot.answer_callback_query(call.id, "Checking...")
     if check_join(uid):
         set_verified(uid, 1)
+        maybe_pay_referral_join(uid)
         try:
             bot.delete_message(call.message.chat.id, call.message.message_id)
         except Exception:
@@ -2492,30 +2536,43 @@ def cb_main(call):
     except Exception:
         bot.send_message(call.message.chat.id, main_menu_text(call.from_user), reply_markup=main_menu_kb(uid), parse_mode="HTML")
 
+def refer_view_text(uid: int) -> str:
+    """Refer & Earn screen: link, stats and the 2026-12-07 reward rules."""
+    joined, bought, earned = referral_stats(uid)
+    link = referral_link_for(uid)
+    return (
+        f"✿ <b>Refer &amp; Earn</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"✮ Your referral link:\n<code>{safe_html(link)}</code>\n\n"
+        f"✙ Friends joined: <code>{joined}</code>\n"
+        f"✪ Friends who bought: <code>{bought}</code>\n"
+        f"🃜 Total earned: <code>${earned:.2f}</code>\n\n"
+        f"<b>How you earn:</b>\n"
+        f"• <code>${REFERRAL_JOIN_REWARD:.3f}</code> when a friend joins the group and verifies (10 friends = <code>$0.05</code>)\n"
+        f"• <code>5%</code> of every deposit your friend makes — bKash, Nagad and Binance all count\n"
+        f"• <code>${REFERRAL_MILESTONE_BONUS:.2f}</code> bonus when a friend's total deposits reach <code>${REFERRAL_MILESTONE_TOTAL:.0f}</code>\n\n"
+        f"<i>Rewards go straight to your wallet balance.</i>"
+    )
+
+
+def refer_view_kb(uid: int):
+    link = referral_link_for(uid)
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(sbtn("Share My Referral Link", url=f"https://t.me/share/url?url={urllib.parse.quote(link)}&text={urllib.parse.quote('Join ZENBIO PRO - premium AI accounts, VPN & more at the cheapest prices!')}", style="success"))
+    kb.add(sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"))
+    return kb
+
+
 @bot.callback_query_handler(func=lambda c: c.data == "refer")
 def cb_refer(call):
     if not require_verified_call(call):
         return
     bot.answer_callback_query(call.id)
     uid = call.from_user.id
-    joined, bought, earned = referral_stats(uid)
-    link = referral_link_for(uid)
-    kb = types.InlineKeyboardMarkup(row_width=1)
-    kb.add(sbtn("Share My Referral Link", url=f"https://t.me/share/url?url={urllib.parse.quote(link)}&text={urllib.parse.quote('Join ZENBIO PRO - premium AI accounts, VPN & more at the cheapest prices!')}", style="success"))
-    kb.add(sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"))
-    text = (
-        f"✿ <b>Refer &amp; Earn — ${REFERRAL_REWARD:.2f} per friend!</b>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"✮ Your referral link:\n<code>{safe_html(link)}</code>\n\n"
-        f"✙ Friends joined: <code>{joined}</code>\n"
-        f"✪ Friends who bought: <code>{bought}</code>\n"
-        f"🃜 Total earned: <code>${earned:.2f}</code>\n\n"
-        f"<i>You earn ${REFERRAL_REWARD:.2f} when a friend you invited makes their FIRST purchase. The bonus goes straight to your wallet balance.</i>"
-    )
     try:
-        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        bot.edit_message_text(refer_view_text(uid), call.message.chat.id, call.message.message_id, reply_markup=refer_view_kb(uid), parse_mode="HTML")
     except Exception:
-        bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+        bot.send_message(call.message.chat.id, refer_view_text(uid), reply_markup=refer_view_kb(uid), parse_mode="HTML")
 
 
 @bot.callback_query_handler(func=lambda c: c.data == "shop_folders")
@@ -2714,6 +2771,7 @@ def surokkha_credit_once(dep_id, verify_data=None):
             return False
     supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
     new_bal = add_user_balance(dep["user_id"], float(dep["amount"]))
+    maybe_pay_referral_deposit(dep["user_id"], float(dep["amount"]))
     try:
         bot.send_message(
             dep["user_id"],
@@ -3201,6 +3259,7 @@ def binance_credit_once(dep_id, tx_entry):
     mark_tx_used(tx_id, "Binance", dep["user_id"], paid)
     supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
     new_bal = add_user_balance(dep["user_id"], float(dep["amount"]))
+    maybe_pay_referral_deposit(dep["user_id"], float(dep["amount"]))
     try:
         bot.send_message(
             dep["user_id"],
@@ -3700,6 +3759,7 @@ def trc20_txid_step(message, wallet, start_ms):
             con.commit()
         supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
         new_bal = add_user_balance(message.from_user.id, amt_usdt)
+        maybe_pay_referral_deposit(message.from_user.id, amt_usdt)
         bot.edit_message_text(
             f"✪ <b>TRC20 Deposit Auto-Verified!</b>\n━━━━━━━━━━━━━━━━━━━━\n"
             f"🃜 <b>Credited:</b> <code>+${amt_usdt:.2f} USDT</code>\n"
@@ -3739,6 +3799,7 @@ def binance_tx_step(message, b_uid, start_ms):
                     con.commit()
                 supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
                 new_bal = add_user_balance(message.from_user.id, amt_usdt)
+                maybe_pay_referral_deposit(message.from_user.id, amt_usdt)
                 bot.reply_to(
                     message,
                     f"✪ <b>Binance Pay Auto-Verified!</b>\n🃜 +${amt_usdt:.2f} USDT | 🃜 Balance: ${new_bal:.2f} USDT",
@@ -3950,6 +4011,24 @@ def handle_unexpected_media(message):
         return binance_tx_step(message, payload.get("uid", ""), payload.get("start_ms", 0))
     elif state_type == "live_chat":
         return live_chat_user_step(message)
+
+
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.content_type == "text" and m.text and not m.text.startswith("/") and m.text.strip() not in MENU_BUTTON_TEXTS and m.from_user.id != ADMIN_ID, content_types=["text"])
+def handle_free_text_live_chat(message):
+    # Plain text with no active session (e.g. a user just typing "hi"):
+    # auto-start live chat and forward it to the admin instantly, so the
+    # admin sees it without the user having to tap Live Chat first.
+    # Registered AFTER every other text handler, and skipped whenever a
+    # flow session is active (amount steps, deposit proofs, ...).
+    state_type, _ = get_user_session(message.from_user.id)
+    if state_type:
+        return
+    if not ensure_user_ready_msg(message):
+        return
+    set_user_session(message.from_user.id, "live_chat", {"context": "Live Chat"})
+    bot.register_next_step_handler_by_chat_id(message.chat.id, live_chat_user_step)
+    live_chat_user_step(message)
+
 
 # ============================================================
 #  PRODUCT VIEW & WALLET PURCHASE
@@ -4185,12 +4264,51 @@ def clear_stock_out_alert(pid):
 
 
 # ---------------- Referral ($0.60 on first purchase) ----------------
+_REF_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def get_or_create_ref_code(user_id: int) -> str:
+    """Alphanumeric referral code for a user (letters + digits mix).
+    Stable per user — the same user always shares the same link."""
+    try:
+        with db() as con:
+            row = con.execute("SELECT ref_code FROM users WHERE user_id=?", (user_id,)).fetchone()
+            if row and row["ref_code"]:
+                return row["ref_code"]
+            for _ in range(10):
+                code = "".join(random.choice(_REF_CODE_ALPHABET) for _ in range(8))
+                try:
+                    con.execute("UPDATE users SET ref_code=? WHERE user_id=?", (code, user_id))
+                    con.commit()
+                    return code
+                except Exception:
+                    continue
+    except Exception as e:
+        log.warning(f"get_or_create_ref_code failed: {e}")
+    return f"U{user_id}"
+
+
+def resolve_referral_code(code: str):
+    """Map a referral code back to the referrer's user id. Numeric codes
+    are legacy links (ref_<user_id>); anything else is a ref_code lookup."""
+    code = (code or "").strip()
+    if not code:
+        return None
+    if code.isdigit():
+        return int(code)
+    try:
+        with db() as con:
+            row = con.execute("SELECT user_id FROM users WHERE ref_code=?", (code,)).fetchone()
+            return int(row["user_id"]) if row else None
+    except Exception:
+        return None
+
+
 def referral_link_for(user_id: int) -> str:
-    """Invite link for a user: t.me/<bot>?start=ref_<user_id>.
-    The code IS the referrer's Telegram id — stable, unique, no extra
-    column needed. Falls back to ZENBIO_PRO_AI before /start resolves it."""
+    """Invite link for a user: t.me/<bot>?start=ref_<alphanumeric code>.
+    Falls back to ZENBIO_PRO_AI before /start resolves it."""
     uname = BOT_USERNAME or "ZENBIO_PRO_AI"
-    return f"https://t.me/{uname}?start=ref_{user_id}"
+    return f"https://t.me/{uname}?start=ref_{get_or_create_ref_code(user_id)}"
 
 
 def record_referral_join(referrer_id: int, referred_id: int):
@@ -4205,7 +4323,7 @@ def record_referral_join(referrer_id: int, referred_id: int):
                 return False  # referrer must be a real bot user
             cur = con.execute(
                 "INSERT OR IGNORE INTO referrals(referrer_id, referred_id, code, status) VALUES(?,?,?, 'joined')",
-                (referrer_id, referred_id, f"ref_{referrer_id}"),
+                (referrer_id, referred_id, get_or_create_ref_code(referrer_id)),
             )
             con.commit()
             if cur.rowcount:
@@ -4228,42 +4346,108 @@ def referral_stats(user_id: int):
         return 0, 0, 0.0
 
 
-def maybe_pay_referral_reward(buyer_id: int, order_code: str):
-    """Pay $0.60 to the referrer when this is the buyer's FIRST completed
-    order. Called at every delivery completion (AUTO / API / MANUAL-verify).
-    One payout per referred user, ever."""
+def mark_referral_purchased(buyer_id: int, order_code: str):
+    """Mark a referred user's first completed purchase (stats only — the
+    2026-12-07 referral scheme pays on join + deposits, not on purchase).
+    Called at every delivery completion (AUTO / API / MANUAL-verify)."""
     try:
         with db() as con:
             ref = con.execute(
-                "SELECT * FROM referrals WHERE referred_id=? AND reward_paid=0", (buyer_id,)
+                "SELECT * FROM referrals WHERE referred_id=?", (buyer_id,)
             ).fetchone()
-            if not ref:
+            if not ref or ref["status"] == "purchased":
                 return
             done = con.execute(
                 "SELECT COUNT(*) c FROM orders WHERE user_id=? AND status='approved_ready'", (buyer_id,)
             ).fetchone()["c"]
-            if int(done or 0) != 1:
-                return  # not the first completed order — no reward
-            referrer_id = int(ref["referrer_id"])
+            if int(done or 0) < 1:
+                return
             con.execute(
-                "UPDATE referrals SET status='purchased', reward_paid=1, reward_amount=?, order_code=?, purchased_at=datetime('now') WHERE referred_id=?",
-                (REFERRAL_REWARD, order_code, buyer_id),
+                "UPDATE referrals SET status='purchased', order_code=?, purchased_at=datetime('now') WHERE referred_id=?",
+                (order_code, buyer_id),
             )
             con.commit()
-        new_bal = add_user_balance(referrer_id, REFERRAL_REWARD)
         supabase_sync_row_by_pk("referrals", "referred_id", buyer_id)
+    except Exception as e:
+        log.warning(f"mark_referral_purchased failed: {e}")
+
+
+def maybe_pay_referral_join(referred_id: int):
+    """$0.005 to the referrer when a referred user joins the group and
+    verifies (10 completed refers = $0.05). Paid once per referred user.
+    Called when a user first becomes verified (Verify tap / language pick)."""
+    try:
+        with db() as con:
+            ref = con.execute(
+                "SELECT * FROM referrals WHERE referred_id=? AND join_reward_paid=0",
+                (referred_id,)).fetchone()
+            if not ref:
+                return
+            referrer_id = int(ref["referrer_id"])
+            con.execute(
+                "UPDATE referrals SET join_reward_paid=1, reward_paid=1, "
+                "reward_amount=COALESCE(reward_amount,0)+? WHERE referred_id=?",
+                (REFERRAL_JOIN_REWARD, referred_id))
+            con.commit()
+        new_bal = add_user_balance(referrer_id, REFERRAL_JOIN_REWARD)
+        supabase_sync_row_by_pk("referrals", "referred_id", referred_id)
         try:
             bot.send_message(
                 referrer_id,
-                f"✿ <b>You earned ${REFERRAL_REWARD:.2f} from a referral!</b>\n"
-                f"✮ Referred user <code>{buyer_id}</code> made their first purchase (<code>{safe_html(order_code)}</code>).\n"
+                f"✿ <b>You earned ${REFERRAL_JOIN_REWARD:.3f} from a referral!</b>\n"
+                f"✮ Referred user <code>{referred_id}</code> joined the group and verified.\n"
                 f"🃜 Your balance is now <code>${new_bal:.2f}</code>.",
                 parse_mode="HTML",
             )
         except Exception as e:
-            log.warning(f"referral reward DM failed: {e}")
+            log.warning(f"referral join DM failed: {e}")
     except Exception as e:
-        log.warning(f"maybe_pay_referral_reward failed: {e}")
+        log.warning(f"maybe_pay_referral_join failed: {e}")
+
+
+def maybe_pay_referral_deposit(user_id: int, usdt_amount: float):
+    """5% of every approved deposit by a referred user goes to the
+    referrer, plus a $10 bonus once when that user's total deposits reach
+    $100. BDT deposits count too — deposits are stored in USDT at the
+    market rate. Called right after every deposit credit."""
+    try:
+        amt = float(usdt_amount or 0)
+        if amt <= 0:
+            return
+        with db() as con:
+            ref = con.execute(
+                "SELECT * FROM referrals WHERE referred_id=?", (user_id,)).fetchone()
+            if not ref:
+                return
+            referrer_id = int(ref["referrer_id"])
+            new_total = float(ref["deposit_total"] or 0) + amt
+            commission = round(amt * REFERRAL_DEPOSIT_RATE, 4)
+            bonus = 0.0
+            if new_total >= REFERRAL_MILESTONE_TOTAL and not int(ref["milestone_paid"] or 0):
+                bonus = REFERRAL_MILESTONE_BONUS
+            con.execute(
+                "UPDATE referrals SET deposit_total=?, milestone_paid=?, "
+                "reward_paid=1, reward_amount=COALESCE(reward_amount,0)+? WHERE referred_id=?",
+                (new_total, 1 if bonus else int(ref["milestone_paid"] or 0),
+                 commission + bonus, user_id))
+            con.commit()
+        total_credit = commission + bonus
+        if total_credit <= 0:
+            return
+        new_bal = add_user_balance(referrer_id, total_credit)
+        supabase_sync_row_by_pk("referrals", "referred_id", user_id)
+        try:
+            note = f" (includes ${REFERRAL_MILESTONE_BONUS:.2f} milestone bonus!)" if bonus else ""
+            bot.send_message(
+                referrer_id,
+                f"✿ <b>You earned ${total_credit:.2f} from a referral!</b>\n"
+                f"✮ Referred user <code>{user_id}</code> deposited <code>${amt:.2f}</code> USDT{note}\n"
+                f"🃜 Your balance is now <code>${new_bal:.2f}</code>.",
+                parse_mode="HTML")
+        except Exception as e:
+            log.warning(f"referral deposit DM failed: {e}")
+    except Exception as e:
+        log.warning(f"maybe_pay_referral_deposit failed: {e}")
 
 
 @bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("buy_bal:"))
@@ -4389,7 +4573,7 @@ def cb_buy_bal(call):
             log_stock_event(pid, "purchase", qty, order_code, _remaining_stock(pid))
             notify_stock_out(pid)
             notify_admin_purchase(order_code, p["title"], qty, total_price, uid, call.from_user.first_name, call.from_user.username, _remaining_stock(pid), "delivered", order_row_id=oid, cost_per_unit=cost_snapshot, delivery_kind="API")
-            maybe_pay_referral_reward(uid, order_code)
+            mark_referral_purchased(uid, order_code)
             yop, extra = _delivery_extras(pid)
             show_deliv = (yop + "\n" if yop else "") + deliv_text + (("\n\n" + safe_html(extra)) if extra else "")
             u_kb = types.InlineKeyboardMarkup(row_width=1)
@@ -4464,7 +4648,7 @@ def cb_buy_bal(call):
     supabase_sync_row_by_pk("orders", "id", oid)
     log_stock_event(pid, "purchase", qty, order_code, remaining)
     notify_admin_purchase(order_code, p["title"], qty, total_price, uid, call.from_user.first_name, call.from_user.username, remaining, "delivered", order_row_id=oid, cost_per_unit=cost_snapshot, delivery_kind=kind)
-    maybe_pay_referral_reward(uid, order_code)
+    mark_referral_purchased(uid, order_code)
     u_kb = types.InlineKeyboardMarkup(row_width=1)
     u_kb.add(
         sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
@@ -4714,6 +4898,7 @@ def cb_admin_deposit_decision(call):
             con.commit()
             supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
             new_bal = add_user_balance(dep["user_id"], dep["amount"])
+            maybe_pay_referral_deposit(dep["user_id"], float(dep["amount"]))
             bot.answer_callback_query(call.id, "✪ Approved!")
             try:
                 bot.send_message(
@@ -4755,6 +4940,7 @@ def admin_edit_deposit_step(message, dep_id):
     supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
 
     new_bal = add_user_balance(dep["user_id"], custom_usdt)
+    maybe_pay_referral_deposit(dep["user_id"], custom_usdt)
     try:
         bot.send_message(
             dep["user_id"],
@@ -5164,7 +5350,7 @@ def cb_manual_verify_flow(call):
         _bun = o["buyer_username"] if "buyer_username" in o.keys() else None
         _mcost = float(o["cost_price"]) if ("cost_price" in o.keys() and o["cost_price"] is not None) else None
         notify_admin_purchase(o["order_code"], o["product_title"], int(o["quantity"] or 1), float(o["price"] or 0), o["user_id"], None, _bun, count_unsold_stock(pid), "delivered", order_row_id=oid, cost_per_unit=_mcost, delivery_kind="Manual")
-        maybe_pay_referral_reward(o["user_id"], o["order_code"])
+        mark_referral_purchased(o["user_id"], o["order_code"])
         bot.edit_message_text(
             f"✪ Order <code>{o['order_code']}</code> delivered to the buyer.",
             call.message.chat.id, call.message.message_id, parse_mode="HTML",
