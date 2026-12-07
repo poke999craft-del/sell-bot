@@ -4,7 +4,7 @@ Telegram shop bot (pyTelegramBotAPI). Force-join channel @DARK67HACK.
 
 ## Setup — set your bot token first
 
-The code has NO token inside (public repo). After cloning, set it one of
+The bot reads the token from the `BOT_TOKEN` environment variable, falling back to line 29 of `sell_0_ldu3.py`. After cloning, set it one of
 these two ways:
 
 ```bash
