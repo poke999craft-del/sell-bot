@@ -635,11 +635,11 @@ def ensure_extended_schema():
             created_at      TEXT DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_stock_events_product ON stock_events(product_id);
-        # Referrals (2026-12-07 scheme): $0.005 to the referrer when a
-        # referred user joins the group and verifies; 5% of every approved
-        # deposit; $10 bonus once at $100 total deposits. One row per
-        # referred user (UNIQUE referred_id); join reward + milestone paid
-        # once, ever; deposit commission accrues per deposit.
+        -- Referrals (2026-12-07 scheme): $0.005 to the referrer when a
+        -- referred user joins the group and verifies; 5% of every approved
+        -- deposit; $10 bonus once at $100 total deposits. One row per
+        -- referred user (UNIQUE referred_id); join reward + milestone paid
+        -- once, ever; deposit commission accrues per deposit.
         CREATE TABLE IF NOT EXISTS referrals (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             referrer_id     INTEGER NOT NULL,
