@@ -71,6 +71,17 @@ SUROKKHA_BKASH_NUMBER = "01335645479"
 SUROKKHA_NAGAD_NUMBER = "01876685711"
 SUROKKHA_POLL_INTERVAL_S = 60      # verify-payment check cadence
 SUROKKHA_POLL_TIMEOUT_S = 30 * 60  # stop polling after 30 minutes
+# Binance auto-pay (2026-12-07): USDT deposit detection via the Binance
+# Spot Wallet API. The key is Reading-only (deposit history only - the
+# bot NEVER trades or withdraws) and lives ONLY in config.json on the
+# VPS (Binance dashboard -> API Management) or env vars - never
+# hardcoded, never in git. The SECRET is still missing - the owner
+# pastes key+secret into ~/sell-bot/config.json himself.
+BINANCE_API_KEY = _cfg("BINANCE_API_KEY")
+BINANCE_API_SECRET = _cfg("BINANCE_API_SECRET")
+BINANCE_BASE_URL = _cfg("BINANCE_BASE_URL", "https://api.binance.com").rstrip("/")
+BINANCE_POLL_INTERVAL_S = 60      # deposit-history check cadence
+BINANCE_POLL_TIMEOUT_S = 30 * 60  # stop polling after 30 minutes
 # Public inbox link shown above the delivered Gmail on Muse accounts
 YOPMAIL_URL = "https://yopmail.com/"
 
@@ -233,6 +244,7 @@ def deposit_menu_kb(uid, rate):
         sbtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash", style="success"),
         sbtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad", style="success"),
         sbtn(f"✪ Pay via Surokkha (Auto • 1$ = ৳{rate:.2f})", callback_data="dep_method:surokkha", style="success"),
+        sbtn("✪ Pay via Binance (Auto)", callback_data="dep_method:binance_auto", style="success"),
         sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
     return kb
@@ -278,7 +290,7 @@ TR = {
         "oos_alert": "এই প্রোডাক্টটির স্টক বর্তমানে শেষ! নতুন স্টক আসলে @DARK67HACK চ্যানেলে জানানো হবে।",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad Send Money-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
-        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\n<b>Surokkha (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
+        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\n<b>Surokkha (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\n<b>Binance (Auto):</b> ঠিক পরিমাণ USDT পাঠালেই অটো ভেরিফাই হবে।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
         "insuff_bal": "<b>পর্যাপ্ত ব্যালেন্স নেই</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n<b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\nপ্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:",
         "no_orders": "⚝ <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
         "orders_history": "⚝ <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন",
@@ -336,7 +348,7 @@ TR = {
         "oos_alert": "𝐓𝐇𝐈𝐒 𝐏𝐑𝐎𝐃𝐔𝐂𝐓 𝐈𝐒 𝐂𝐔𝐑𝐑𝐄𝐍𝐓𝐋𝐘 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊! 𝐑𝐄𝐒𝐓𝐎𝐂𝐊𝐒 𝐀𝐑𝐄 𝐀𝐍𝐍𝐎𝐔𝐍𝐂𝐄𝐃 𝐈𝐍 @DARK67HACK.",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>𝐘𝐎𝐔𝐑 𝐒𝐇𝐎𝐏 𝐖𝐀𝐋𝐋𝐄𝐓 & 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐀𝐌𝐄:</b> {name}\n<b>𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐎𝐑𝐃𝐄𝐑𝐒:</b> <code>{orders_cnt}</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐓𝐎𝐏 𝐔𝐏 𝐕𝐈𝐀 𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘!</i>",
-        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐘𝐎𝐔 𝐌𝐔𝐒𝐓 𝐔𝐒𝐄 <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b>\n<b>𝐒𝐔𝐑𝐎𝐊𝐊𝐇𝐀 (𝐀𝐔𝐓𝐎):</b> 𝐏𝐀𝐘 𝐎𝐍 𝐓𝐇𝐄 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐏𝐀𝐆𝐄 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃, 𝐍𝐎 𝐓𝐑𝐗𝐈𝐃 𝐍𝐄𝐄𝐃𝐄𝐃.\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
+        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐘𝐎𝐔 𝐌𝐔𝐒𝐓 𝐔𝐒𝐄 <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b>\n<b>𝐒𝐔𝐑𝐎𝐊𝐊𝐇𝐀 (𝐀𝐔𝐓𝐎):</b> 𝐏𝐀𝐘 𝐎𝐍 𝐓𝐇𝐄 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐏𝐀𝐆𝐄 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃, 𝐍𝐎 𝐓𝐑𝐗𝐈𝐃 𝐍𝐄𝐄𝐃𝐄𝐃.\n<b>𝐁𝐈𝐍𝐀𝐍𝐂𝐄 (𝐀𝐔𝐓𝐎):</b> 𝐒𝐄𝐍𝐃 𝐓𝐇𝐄 𝐄𝐗𝐀𝐂𝐓 𝐔𝐒𝐃𝐓 𝐀𝐌𝐎𝐔𝐍𝐓 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃.\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
         "insuff_bal": "<b>𝐈𝐍𝐒𝐔𝐅𝐅𝐈𝐂𝐈𝐄𝐍𝐓 𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐎𝐑𝐃𝐄𝐑 𝐓𝐎𝐓𝐀𝐋:</b> <code>${total:.2f} USDT</code>\n<b>𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n\n𝐏𝐋𝐄𝐀𝐒𝐄 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐈𝐍𝐓𝐎 𝐘𝐎𝐔𝐑 𝐖𝐀𝐋𝐋𝐄𝐓 𝐅𝐈𝐑𝐒𝐓:",
         "no_orders": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐘𝐎𝐔 𝐇𝐀𝐕𝐄𝐍'𝐓 𝐏𝐋𝐀𝐂𝐄𝐃 𝐀𝐍𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐘𝐄𝐓.",
         "orders_history": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐇𝐈𝐒𝐓𝐎𝐑𝐘</b>\n━━━━━━━━━━━━━━━━━━━━\n𝐓𝐀𝐏 𝐀𝐍 𝐎𝐑𝐃𝐄𝐑 𝐁𝐄𝐋𝐎𝐖 𝐓𝐎 𝐕𝐈𝐄𝐖 𝐃𝐄𝐓𝐀𝐈𝐋𝐒",
@@ -717,6 +729,14 @@ def ensure_extended_schema():
             con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_last_checked TEXT DEFAULT NULL")
         if "surokkha_poll_until" not in dep_cols:
             con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_poll_until TEXT DEFAULT NULL")
+        if "binance_tx_id" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN binance_tx_id TEXT DEFAULT NULL")
+        if "binance_status" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN binance_status TEXT DEFAULT NULL")
+        if "binance_last_checked" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN binance_last_checked TEXT DEFAULT NULL")
+        if "binance_poll_until" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN binance_poll_until TEXT DEFAULT NULL")
 
         defaults = {
             "pandora_api_key": DEFAULT_PANDORA_API_KEY,
@@ -2855,10 +2875,10 @@ def cb_dep_surokkha_method(call):
         sbtn("$5", callback_data=f"dep_surokkha_qamt:{method}:5", style="success"),
         sbtn("$10", callback_data=f"dep_surokkha_qamt:{method}:10", style="success"),
     )
+    # (2026-12-07: the $0.10 / $0.20 / $0.50 quick buttons were removed
+    # at the owner's order - typing any amount, including cents, still
+    # works via Custom Amount / surokkha_amount_step.)
     kb.row(
-        sbtn("$0.10", callback_data=f"dep_surokkha_qamt:{method}:0.1", style="success"),
-        sbtn("$0.20", callback_data=f"dep_surokkha_qamt:{method}:0.2", style="success"),
-        sbtn("$0.50", callback_data=f"dep_surokkha_qamt:{method}:0.5", style="success"),
         sbtn("Custom Amount", callback_data=f"dep_surokkha_custom:{method}", style="success"),
     )
     kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
@@ -3052,6 +3072,449 @@ def periodic_surokkha_poll():
                 pass
 
 
+# ============================================================
+#  BINANCE AUTO-PAY — USDT DEPOSIT DETECTION (2026-12-07)
+#  Spot Wallet deposit history via https://api.binance.com.
+#  Reading-only API key: the bot only READS deposit history to
+#  detect an incoming USDT payment - it never trades, never
+#  withdraws. Key + secret live ONLY in config.json on the VPS
+#  (Binance dashboard -> API Management) or env vars - never
+#  hardcoded, never in git. The SECRET is still missing - the
+#  owner pastes key+secret into ~/sell-bot/config.json himself.
+#  Flow: user picks "Pay via Binance (Auto)" + a USD amount -> the
+#  bot fetches the owner's USDT deposit address, creates a pending
+#  deposit_requests row ("Binance USDT Auto") and tells the buyer
+#  to send EXACTLY that USDT amount to the address -> the 60 s
+#  poller calls GET /sapi/v1/capital/deposit/hisrec (signed,
+#  HMAC-SHA256) and matches a successful (status=1) USDT deposit
+#  of the exact amount, received after the row was created ->
+#  credit exactly once (atomic UPDATE ... WHERE status='pending'
+#  + txId-claim check). Matching is by EXACT amount (within 1
+#  cent): if two pending deposits ask for the same amount in the
+#  same 30 min window, the first row claims the on-chain txId and
+#  the second stays pending for manual review. 30 min timeout ->
+#  pending for manual review (admin Approve/Reject DM), same as
+#  Surokkha. A 429 stops the cycle (backoff - next cycle retries).
+#  The secret is NEVER logged; only the HMAC signature leaves the
+#  server. The older Binance Pay / UID flow (dep_method:binance,
+#  binance_tx_step, verify_binance_pay_transaction) is untouched.
+# ============================================================
+def binance_is_configured() -> bool:
+    return bool(BINANCE_API_KEY and BINANCE_API_SECRET and BINANCE_BASE_URL)
+
+
+def _binance_signed_request(path, params=None):
+    """Low-level signed Binance SAPI call (stdlib urllib).
+    Returns (http_code, data_or_None, error_str_or_None).
+    429 comes back as code 429 so the caller can back off; a network
+    failure comes back as code 0. The secret is used only to compute
+    the HMAC-SHA256 signature - it is never sent, logged or stored."""
+    if not BINANCE_API_KEY or not BINANCE_API_SECRET:
+        return 0, None, "Binance API key/secret not configured"
+    q = dict(params or {})
+    q["timestamp"] = int(time.time() * 1000)
+    q["recvWindow"] = 5000
+    query = urllib.parse.urlencode(q)
+    sig = hmac.new(BINANCE_API_SECRET.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
+    url = f"{BINANCE_BASE_URL}{path}?{query}&signature={sig}"
+    req = urllib.request.Request(url, headers={"X-MBX-APIKEY": BINANCE_API_KEY, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            try:
+                return resp.status, (json.loads(raw) if raw else {}), None
+            except Exception:
+                return resp.status, {"raw": raw}, None
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read().decode("utf-8")
+            data = json.loads(raw) if raw else None
+        except Exception:
+            data = None
+        return e.code, data, f"HTTP {e.code}"
+    except Exception as e:
+        return 0, None, str(e)
+
+
+def binance_fetch_deposit_history(start_ms, end_ms=None):
+    """GET /sapi/v1/capital/deposit/hisrec (coin=USDT, status=1 success).
+    Returns (rows_or_None, rate_limited). Each row is a deposit dict
+    (amount str, coin, network, status, txId, insertTime ms).
+    None + False = transient error - retry on the next cycle."""
+    params = {"coin": "USDT", "status": 1, "startTime": int(start_ms), "limit": 100}
+    if end_ms:
+        params["endTime"] = int(end_ms)
+    code, data, err = _binance_signed_request("/sapi/v1/capital/deposit/hisrec", params)
+    if code == 429:
+        return None, True
+    if code == 200 and isinstance(data, list):
+        return data, False
+    log.warning(f"Binance deposit history failed: {err}")
+    return None, False
+
+
+def binance_get_deposit_address(coin="USDT"):
+    """GET /sapi/v1/capital/deposit/address - the owner's USDT deposit
+    address (default network). Returns (ok, address, network, err)."""
+    code, data, err = _binance_signed_request("/sapi/v1/capital/deposit/address", {"coin": coin})
+    if code == 200 and isinstance(data, dict) and data.get("address"):
+        return True, str(data["address"]), str(data.get("network") or ""), None
+    return False, "", "", (err or f"HTTP {code}")
+
+
+def binance_credit_once(dep_id, tx_entry):
+    """Credit a Binance deposit EXACTLY ONCE. tx_entry is one hisrec
+    row (amount, txId, network, insertTime). The status flip is atomic
+    (UPDATE ... WHERE status='pending'); the txId is claimed only if
+    no other deposit row already holds it and it is not in
+    used_transactions - so one on-chain deposit can never credit two
+    rows. Returns True only when THIS call credited."""
+    tx_id = str(tx_entry.get("txId") or "").strip()
+    if not tx_id:
+        return False
+    try:
+        paid = float(tx_entry.get("amount") or 0)
+    except Exception:
+        return False
+    network = str(tx_entry.get("network") or "")
+    with db() as con:
+        dep = con.execute("SELECT * FROM deposit_requests WHERE id=?", (dep_id,)).fetchone()
+        if not dep or dep["status"] != "pending":
+            return False
+        # Sanity: the on-chain amount must match the declared amount.
+        if abs(paid - float(dep["amount"] or 0)) >= 0.01:
+            log.warning(f"Binance amount mismatch #DEP{dep_id}: on-chain ${paid:.2f} vs expected ${float(dep['amount'] or 0):.2f} - manual review")
+            return False
+        # One on-chain deposit credits at most one row, ever.
+        clash = con.execute(
+            "SELECT 1 FROM deposit_requests WHERE binance_tx_id=? AND id<>? LIMIT 1", (tx_id, dep_id)
+        ).fetchone()
+        if clash or is_tx_used(tx_id):
+            log.warning(f"Binance txId {tx_id} already used - not crediting #DEP{dep_id}")
+            return False
+        cur = con.execute(
+            "UPDATE deposit_requests SET status='approved', binance_status='success', binance_tx_id=?, tx_id=? WHERE id=? AND status='pending'",
+            (tx_id, tx_id, dep_id),
+        )
+        con.commit()
+        if cur.rowcount != 1:
+            return False
+    mark_tx_used(tx_id, "Binance", dep["user_id"], paid)
+    supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+    new_bal = add_user_balance(dep["user_id"], float(dep["amount"]))
+    try:
+        bot.send_message(
+            dep["user_id"],
+            t(dep["user_id"], "deposit_approved", dep_id=dep_id, amt=float(dep["amount"]), bal=new_bal),
+            reply_markup=main_menu_kb(dep["user_id"]),
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+    try:
+        bot.send_message(
+            ADMIN_ID,
+            f"✪ <b>Binance Auto Deposit Approved! (#DEP{dep_id})</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"✮ User: <code>{dep['user_id']}</code>\n"
+            "🃜 <b>Method:</b> Binance USDT Auto\n"
+            f"🃜 <b>Credited:</b> <code>+${float(dep['amount']):.2f} USDT</code>\n"
+            f"🃜 <b>TxID:</b> <code>{safe_html(tx_id)}</code>\n"
+            f"🃜 <b>Network:</b> <code>{safe_html(network)}</code>\n"
+            f"🃜 <b>New balance:</b> <code>${new_bal:.2f} USDT</code>",
+        )
+    except Exception:
+        pass
+    return True
+
+
+def start_binance_payment(chat_id, user_id, user_name, usdt_amt, edit_msg_id=None):
+    """Create the Binance deposit: fetch the owner's USDT deposit
+    address, then a pending deposit_requests row, then send the buyer
+    the exact amount + address. The 60 s poller matches the on-chain
+    deposit and credits it. Returns the dep_id or None."""
+    kb_back = types.InlineKeyboardMarkup()
+    kb_back.add(sbtn(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    if not binance_is_configured():
+        if is_bn(user_id):
+            text = (
+                "✪ <b>Binance Auto-Pay এখনো চালু হয়নি।</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "অটো পেমেন্ট এখনো সেটআপ হয়নি — আপাতত ম্যানুয়াল bKash / Nagad Send Money দিয়ে ডিপোজিট করুন।"
+            )
+        else:
+            text = (
+                "✪ <b>Binance Auto-Pay is not set up yet.</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Auto-pay is not enabled yet — please use manual bKash / Nagad Send Money for now."
+            )
+        if edit_msg_id:
+            try:
+                bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb_back, parse_mode="HTML")
+            except Exception:
+                bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        return None
+
+    ok, address, network, err = binance_get_deposit_address("USDT")
+    if not ok:
+        if is_bn(user_id):
+            text = (
+                "✪ <b>Binance অ্যাড্রেস আনা যায়নি।</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "একটু পরে আবার চেষ্টা করুন, অথবা ম্যানুয়াল bKash / Nagad Send Money দিয়ে ডিপোজিট করুন।"
+            )
+        else:
+            text = (
+                "✪ <b>Binance address could not be fetched.</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Please try again in a minute, or use manual bKash / Nagad Send Money instead."
+            )
+        if edit_msg_id:
+            try:
+                bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb_back, parse_mode="HTML")
+            except Exception:
+                bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        return None
+
+    now = datetime.now(timezone.utc)
+    poll_until = (now + timedelta(seconds=BINANCE_POLL_TIMEOUT_S)).isoformat()
+    with db() as con:
+        cur = con.execute(
+            """INSERT INTO deposit_requests(user_id, amount, method_name, note, status, binance_status, binance_poll_until)
+               VALUES(?,?, 'Binance USDT Auto', 'Binance auto-pay - awaiting on-chain USDT deposit', 'pending', 'pending', ?)""",
+            (user_id, usdt_amt, poll_until),
+        )
+        dep_id = cur.lastrowid
+        con.commit()
+    supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+
+    kb = types.InlineKeyboardMarkup()
+    kb.add(sbtn(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    net_line = f"🃜 <b>Network:</b> <code>{safe_html(network)}</code>\n" if network else ""
+    if is_bn(user_id):
+        net_warn = f"✪ অবশ্যই <b>{safe_html(network)}</b> নেটওয়ার্ক দিয়ে পাঠাবেন — অন্য নেটওয়ার্কে পাঠালে টাকা পৌঁছাবে না!\n\n" if network else ""
+        text = (
+            "🃚 <b>Binance Auto-Pay — পেমেন্ট করুন</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আপনার ডিপোজিট:</b> <code>${usdt_amt:.2f} USDT</code>\n\n"
+            "🃜 <b>Binance USDT Deposit Address:</b>\n"
+            f"<code>{safe_html(address)}</code>\n"
+            f"{net_line}\n"
+            f"{net_warn}"
+            "✪ <b>ঠিক এই পরিমাণই পাঠাতে হবে — এক পয়সাও কম-বেশি না!</b>\n"
+            "অন্য অ্যামাউন্ট পাঠালে অটো মিলবে না, অ্যাডমিন ম্যানুয়ালি চেক করবেন।\n\n"
+            "✮ এই অ্যাড্রেসে USDT পাঠান — পেমেন্ট পৌঁছালে ব্যালেন্স নিজে নিজে যোগ হবে (সাধারণত কয়েক মিনিটের মধ্যে)।\n\n"
+            f"✮ ডিপোজিট আইডি: <code>#DEP{dep_id}</code>"
+        )
+    else:
+        net_warn = f"✪ You MUST send on the <b>{safe_html(network)}</b> network — another network will not arrive!\n\n" if network else ""
+        text = (
+            "🃚 <b>Binance Auto-Pay - Pay Now</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐘𝐎𝐔𝐑 𝐃𝐄𝐏𝐎𝐒𝐈𝐓:</b> <code>${usdt_amt:.2f} USDT</code>\n\n"
+            "🃜 <b>Binance USDT Deposit Address:</b>\n"
+            f"<code>{safe_html(address)}</code>\n"
+            f"{net_line}\n"
+            f"{net_warn}"
+            "✪ <b>Send EXACTLY this amount — not a cent more or less!</b>\n"
+            "A different amount will not auto-match; an admin will have to check it manually.\n\n"
+            "✮ Send USDT to this address — your balance credits by itself once the payment arrives (usually within a few minutes).\n\n"
+            f"✮ Deposit ID: <code>#DEP{dep_id}</code>"
+        )
+    if edit_msg_id:
+        try:
+            bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    else:
+        bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    return dep_id
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_binance_qamt:"))
+def cb_dep_binance_qamt(call):
+    _, amt_s = call.data.split(":")
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    start_binance_payment(call.message.chat.id, call.from_user.id, call.from_user.first_name, float(amt_s), edit_msg_id=call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_binance_custom"))
+def cb_dep_binance_custom(call):
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    uid = call.from_user.id
+    if is_bn(uid):
+        text = (
+            "🃚 <b>Binance Auto-Pay — নিজের পরিমাণ লিখুন</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "ডলারের পরিমাণ লিখে পাঠান (যেমন: <code>0.60</code> বা <code>1.80</code>):"
+        )
+    else:
+        text = (
+            "🃚 <b>Binance Auto-Pay — 𝐄𝐍𝐓𝐄𝐑 𝐘𝐎𝐔𝐑 𝐎𝐖𝐍 𝐀𝐌𝐎𝐔𝐍𝐓</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            "𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐃𝐎𝐋𝐋𝐀𝐑 𝐀𝐌𝐎𝐔𝐍𝐓 (𝐄.𝐆. <code>0.60</code> 𝐎𝐑 <code>1.80</code>):"
+        )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(call.message.chat.id, binance_amount_step)
+
+
+def binance_amount_step(message):
+    if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
+        clear_user_session(message.from_user.id)
+        if message.text.strip() == "/cancel":
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+        return handle_bottom_reply_buttons(message)
+    try:
+        usdt_amt = round(float((message.text or "").strip()), 2)
+        if usdt_amt <= 0:
+            raise ValueError()
+    except Exception:
+        bot.reply_to(message, "𓏴 Invalid number (e.g. <code>0.60</code>) or /cancel:")
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, binance_amount_step)
+    start_binance_payment(message.chat.id, message.from_user.id, message.from_user.first_name, usdt_amt)
+
+
+def periodic_binance_poll():
+    """60 s poller (runs from the APScheduler loop): match pending
+    Binance USDT deposits against the account's on-chain deposit
+    history. Exact-amount match -> credit exactly once; 30 min
+    timeout -> leave the deposit pending for MANUAL review and tell
+    the user + admin (with Approve/Reject buttons). A 429 stops this
+    cycle (backoff - next cycle retries). One hisrec call per cycle
+    covers all pending rows."""
+    if not binance_is_configured():
+        return
+    try:
+        with db() as con:
+            rows = con.execute(
+                "SELECT * FROM deposit_requests WHERE method_name='Binance USDT Auto' AND status='pending' ORDER BY id"
+            ).fetchall()
+    except Exception as e:
+        log.warning(f"Binance poll read error: {e}")
+        return
+    if not rows:
+        return
+    now = datetime.now(timezone.utc)
+    active = []
+    for dep in rows:
+        dep_id = dep["id"]
+        try:
+            until = datetime.fromisoformat(dep["binance_poll_until"]) if dep["binance_poll_until"] else None
+        except Exception:
+            until = None
+        if until and now > until:
+            # Timeout: stop polling, keep the deposit pending for manual
+            # review (admin can still Approve/Reject from the DM below).
+            with db() as con:
+                cur = con.execute(
+                    "UPDATE deposit_requests SET binance_status='timeout' WHERE id=? AND binance_status='pending'",
+                    (dep_id,),
+                )
+                con.commit()
+                if cur.rowcount != 1:
+                    continue
+            supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+            try:
+                if is_bn(dep["user_id"]):
+                    u_text = (
+                        f"𖣘 <b>Binance পেমেন্ট এখনো কনফার্ম হয়নি (#DEP{dep_id})</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"আপনার <code>${float(dep['amount']):.2f}</code> পেমেন্টটি ৩০ মিনিটে অটো ভেরিফাই হয়নি। "
+                        f"অ্যাডমিন ম্যানুয়ালি চেক করবেন — কোনো সমস্যা হলে {SUPPORT} কে জানান।"
+                    )
+                else:
+                    u_text = (
+                        f"𖣘 <b>Binance payment not confirmed yet (#DEP{dep_id})</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"Your <code>${float(dep['amount']):.2f}</code> payment was not auto-verified within 30 minutes. "
+                        f"An admin will check it manually — contact {SUPPORT} if needed."
+                    )
+                bot.send_message(dep["user_id"], u_text, reply_markup=main_menu_kb(dep["user_id"]), parse_mode="HTML")
+            except Exception:
+                pass
+            adm_kb = types.InlineKeyboardMarkup(row_width=2)
+            adm_kb.add(
+                sbtn(f"✪ Approve (${float(dep['amount']):.2f} USDT)", style="success", callback_data=f"adm_dep_ok:{dep_id}"),
+                sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
+            )
+            try:
+                bot.send_message(
+                    ADMIN_ID,
+                    f"𖣘 <b>Binance payment timed out - manual review (#DEP{dep_id})</b>\n"
+                    f"✮ User: <code>{dep['user_id']}</code> | <code>${float(dep['amount']):.2f} USDT</code>\n"
+                    "Check the Binance deposit history for the exact amount, then Approve or Reject:",
+                    reply_markup=adm_kb,
+                )
+            except Exception:
+                pass
+            continue
+        active.append(dep)
+    if not active:
+        return
+    # One deposit-history call for the whole cycle (last 40 min).
+    start_ms = int((now - timedelta(minutes=40)).timestamp() * 1000)
+    end_ms = int(now.timestamp() * 1000) + 5000
+    history, rate_limited = binance_fetch_deposit_history(start_ms, end_ms)
+    if rate_limited:
+        log.warning("Binance deposit history hit 429 - backing off this poll cycle")
+        return
+    if history is None:
+        return
+    # Index successful deposits by txId (dedupe: same txId twice).
+    seen = {}
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        tx_id = str(entry.get("txId") or "").strip()
+        if tx_id and tx_id not in seen:
+            seen[tx_id] = entry
+    for dep in active:
+        dep_id = dep["id"]
+        try:
+            expected = float(dep["amount"] or 0)
+        except Exception:
+            continue
+        # Only deposits received after this row was created can match
+        # (10 min grace for clock skew).
+        try:
+            created = datetime.strptime(dep["created_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        except Exception:
+            created = None
+        match = None
+        for tx_id, entry in seen.items():
+            try:
+                amt = float(entry.get("amount") or 0)
+                ins = int(entry.get("insertTime") or 0)
+            except Exception:
+                continue
+            if abs(amt - expected) >= 0.01:
+                continue
+            if created and ins and ins < int(created.timestamp() * 1000) - 600_000:
+                continue
+            if is_tx_used(tx_id):
+                continue
+            match = entry
+            break
+        if match:
+            binance_credit_once(dep_id, match)
+        else:
+            try:
+                with db() as con:
+                    con.execute("UPDATE deposit_requests SET binance_last_checked=? WHERE id=?", (now.isoformat(), dep_id))
+                    con.commit()
+            except Exception:
+                pass
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("dep_method:"))
 def cb_dep_method(call):
     if not require_verified_call(call):
@@ -3137,6 +3600,39 @@ def cb_dep_method(call):
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
         except Exception:
             bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+    elif method == "binance_auto":
+        kb = types.InlineKeyboardMarkup(row_width=4)
+        kb.row(
+            sbtn("$1", callback_data="dep_binance_qamt:1", style="success"),
+            sbtn("$2", callback_data="dep_binance_qamt:2", style="success"),
+            sbtn("$5", callback_data="dep_binance_qamt:5", style="success"),
+            sbtn("$10", callback_data="dep_binance_qamt:10", style="success"),
+        )
+        kb.row(
+            sbtn("Custom Amount", callback_data="dep_binance_custom", style="success"),
+        )
+        kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+        if is_bn(uid):
+            text = (
+                "🃚 <b>Binance Auto-Pay — USDT Deposit</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "🃜 <b>আপনি কত USDT ডিপোজিট করতে চান?</b>\n"
+                "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>2</code> বা <code>0.60</code>):\n"
+                "সেন্টও চলবে — যেকোনো পরিমাণ লিখতে পারবেন, কোনো মিনিমাম নাই।"
+            )
+        else:
+            text = (
+                "🃚 <b>Binance Auto-Pay — USDT Deposit</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "𝐇𝐎𝐖 𝐌𝐔𝐂𝐇 𝐔𝐒𝐃𝐓 𝐃𝐎 𝐘𝐎𝐔 𝐖𝐀𝐍𝐓 𝐓𝐎 𝐃𝐄𝐏𝐎𝐒𝐈𝐓?\n"
+                "𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐎𝐑 𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐃𝐈𝐑𝐄𝐂𝐓𝐋𝐘 (𝐄.𝐆. 𝟐 𝐎𝐑 𝟎.𝟔𝟎):\n"
+                "𝐂𝐄𝐍𝐓𝐒 𝐖𝐎𝐑𝐊 𝐓𝐎𝐎 — 𝐀𝐍𝐘 𝐀𝐌𝐎𝐔𝐍𝐓, 𝐍𝐎 𝐌𝐈𝐍𝐈𝐌𝐔𝐌."
+            )
+        try:
+            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, binance_amount_step)
     elif method in ("bkash", "nagad"):
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
         m_title = "bKash" if method == "bkash" else "Nagad"
@@ -3150,13 +3646,10 @@ def cb_dep_method(call):
             sbtn("$5", callback_data=f"dep_qamt:{method}:5", style="success"),
             sbtn("$10", callback_data=f"dep_qamt:{method}:10", style="success"),
         )
-        # Cent amounts + custom amount (2026-12-05: no $1 minimum in code —
-        # bd_deposit_usdt_step accepts any amount > 0 — but users only saw
-        # whole-dollar buttons, so add $0.10 / $0.20 / $0.50 + Custom).
+        # Custom amount only (2026-12-07: the $0.10 / $0.20 / $0.50 quick
+        # buttons were removed at the owner's order - typing any amount,
+        # including cents, still works via Custom Amount / dep_custom).
         kb.row(
-            sbtn("$0.10", callback_data=f"dep_qamt:{method}:0.1", style="success"),
-            sbtn("$0.20", callback_data=f"dep_qamt:{method}:0.2", style="success"),
-            sbtn("$0.50", callback_data=f"dep_qamt:{method}:0.5", style="success"),
             sbtn("Custom Amount", callback_data=f"dep_custom:{method}", style="success"),
         )
         kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
@@ -6352,6 +6845,7 @@ def main():
     scheduler.add_job(periodic_usdt_rate_refresh, "interval", minutes=10, max_instances=1, coalesce=True)
     scheduler.add_job(periodic_supabase_sync_60s, "interval", seconds=60, max_instances=1, coalesce=True)
     scheduler.add_job(periodic_surokkha_poll, "interval", seconds=SUROKKHA_POLL_INTERVAL_S, max_instances=1, coalesce=True)
+    scheduler.add_job(periodic_binance_poll, "interval", seconds=BINANCE_POLL_INTERVAL_S, max_instances=1, coalesce=True)
     scheduler.start()
 
     log.info("Bot started. Polling...")
