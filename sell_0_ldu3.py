@@ -6002,6 +6002,8 @@ def cb_admin(call):
             lines.append(f"<b>{idx}.</b> {safe_html(u['first_name'])} (<code>{u['user_id']}</code>) | ✮ {u['lang'] or 'N/A'} | 🃜 ${float(u['balance'] or 0):.2f}")
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.add(sbtn("🃜 Edit User Balance", callback_data="adm:user_bal", style="success"))
+        for u in users_list:
+            kb.add(sbtn(f"{(u['first_name'] or 'User')[:18]} | ${float(u['balance'] or 0):.2f}", callback_data=f"adm:user:{u['user_id']}:{page}", style="success"))
         nav = []
         if page > 0:
             nav.append(sbtn(" Prev", callback_data=f"adm:users:{page-1}", style="success"))
@@ -6010,6 +6012,71 @@ def cb_admin(call):
         if nav:
             kb.add(*nav)
         kb.add(sbtn(" Back", callback_data="adm:back_edit", style="success"))
+        bot.edit_message_text("\n".join(lines), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+
+    elif action.startswith("user:"):
+        # Per-user purchase history (2026-12-07): admin taps a user in
+        # /admin -> User Balances & List to see what they bought, how
+        # much they spent, and their balance — the one admin view that
+        # was missing (purchase DM report, balance add/remove and
+        # Broadcast (All) already existed).
+        try:
+            _parts = action.split(":")
+            target_uid = int(_parts[1])
+            back_page = int(_parts[2]) if len(_parts) > 2 else 0
+        except Exception:
+            return bot.answer_callback_query(call.id, "Invalid user.", show_alert=True)
+        u = get_user_info(target_uid)
+        if not u:
+            return bot.answer_callback_query(call.id, "User not found.", show_alert=True)
+        with db() as con:
+            totals = con.execute(
+                "SELECT COUNT(*) c, COALESCE(SUM(price), 0) s, "
+                "SUM(CASE WHEN status='approved_ready' THEN 1 ELSE 0 END) d, "
+                "SUM(CASE WHEN status='pending_approval' THEN 1 ELSE 0 END) p "
+                "FROM orders WHERE user_id=?", (target_uid,)).fetchone()
+            dep_totals = con.execute(
+                "SELECT COUNT(*) c, COALESCE(SUM(amount), 0) s "
+                "FROM deposit_requests WHERE user_id=? AND status='approved'",
+                (target_uid,)).fetchone()
+            dep_rows = con.execute(
+                "SELECT id, amount, method_name, created_at FROM deposit_requests "
+                "WHERE user_id=? AND status='approved' ORDER BY id DESC LIMIT 5",
+                (target_uid,)).fetchall()
+        orders = get_user_orders(target_uid, limit=10)
+        uname = f"@{u['username']}" if u['username'] else "—"
+        lines = [
+            f"✮ <b>{safe_html(u['first_name'] or 'User')}</b> {safe_html(uname)}",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"<b>ID:</b> <code>{target_uid}</code>",
+            f"<b>Balance:</b> <code>${get_user_balance(target_uid):.2f} USDT</code>",
+            f"<b>Joined:</b> <code>{u['joined_at'] or '—'}</code>",
+            f"<b>Total orders:</b> <code>{totals['c']}</code> | <b>Delivered:</b> <code>{totals['d'] or 0}</code> | <b>Pending:</b> <code>{totals['p'] or 0}</code>",
+            f"<b>Total spent:</b> <code>${float(totals['s'] or 0):.2f} USDT</code>",
+            f"<b>Total deposited:</b> <code>${float(dep_totals['s'] or 0):.2f} USDT</code> (<code>{dep_totals['c']}</code> বার)",
+            "",
+            "<b>Last 10 orders:</b>",
+        ]
+        if not orders:
+            lines.append("— No orders yet.")
+        for o in orders:
+            dt = (o['created_at'] or '')[:10]
+            lines.append(
+                f"• <code>{safe_html(o['order_code'] or '')}</code> | {safe_html(clean_product_title(o['product_title'] or ''))[:24]} x{o['quantity'] or 1} — <code>${float(o['price'] or 0):.2f}</code> | {safe_html((o['status'] or '').upper())} | {dt}"
+            )
+        lines.append("")
+        lines.append("<b>Last 5 deposits:</b>")
+        if not dep_rows:
+            lines.append("— No deposits yet.")
+        for d in dep_rows:
+            dt = (d['created_at'] or '')[:10]
+            lines.append(
+                f"• <code>#DEP{d['id']}</code> | {safe_html(d['method_name'] or '')[:20]} — <code>${float(d['amount'] or 0):.2f}</code> | {dt}"
+            )
+        kb = types.InlineKeyboardMarkup(row_width=2)
+        kb.add(sbtn("🃜 Edit User Balance", callback_data="adm:user_bal", style="success"))
+        kb.add(sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{target_uid}", style="success"))
+        kb.add(sbtn(" Back to Users", callback_data=f"adm:users:{back_page}", style="success"))
         bot.edit_message_text("\n".join(lines), call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action == "live_chats":
