@@ -238,12 +238,11 @@ def product_in_stock(p) -> bool:
 
 
 def deposit_menu_kb(uid, rate):
-    """Deposit menu: manual bKash/Nagad (TrxID) + Surokkha auto-pay."""
+    """Deposit menu: three auto gateways - bKash / Nagad (Surokkha) + Binance."""
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        sbtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash", style="success"),
-        sbtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad", style="success"),
-        sbtn("✪ bKash / Nagad (Auto)", callback_data="dep_method:surokkha", style="success"),
+        sbtn("✪ bKash (Auto)", callback_data="dep_surokkha_method:bkash", style="success"),
+        sbtn("✪ Nagad (Auto)", callback_data="dep_surokkha_method:nagad", style="success"),
         sbtn("✪ Binance (Auto)", callback_data="dep_method:binance_auto", style="success"),
         sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
@@ -289,8 +288,8 @@ TR = {
         "oos_btn": "স্টক শেষ",
         "oos_alert": "এই প্রোডাক্টটির স্টক বর্তমানে শেষ! নতুন স্টক আসলে @DARK67HACK চ্যানেলে জানানো হবে।",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
-        "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad Send Money-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
-        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\n<b>Surokkha (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\n<b>Binance (Auto):</b> ঠিক পরিমাণ USDT পাঠালেই অটো ভেরিফাই হবে।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
+        "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad / Binance Auto-Pay-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
+        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\n<b>Nagad (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\n<b>Binance (Auto):</b> ঠিক পরিমাণ USDT পাঠালেই অটো ভেরিফাই হবে।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
         "insuff_bal": "<b>পর্যাপ্ত ব্যালেন্স নেই</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n<b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\nপ্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:",
         "no_orders": "⚝ <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
         "orders_history": "⚝ <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন",
