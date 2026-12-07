@@ -17,7 +17,7 @@ import json
 import urllib.request
 import urllib.parse
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import telebot
@@ -29,9 +29,54 @@ from apscheduler.schedulers.background import BackgroundScheduler
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAHhcEMHdqf6tGIBi91lhW8CUjtMEMPkctM")  # set your bot token here or via BOT_TOKEN env var
 ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
+# ---- Local config file (2026-12-06): all cloud keys live in
+# config.json next to this script (never hardcoded in code).
+# config.json is created on the server at deploy time from the
+# credentials file; env vars take precedence over the file.
+# TODO: fetch the Supabase service_role key + the Firebase DB secret /
+# service-account JSON from the dashboards and put them in config.json.
+# Until then the anon key + locked RLS mean cloud writes are denied
+# (logged as warnings) — local bot behaviour is unaffected.
+_CONFIG = {}
+try:
+    _cfg_path = Path(__file__).with_name("config.json")
+    if _cfg_path.exists():
+        _CONFIG = json.loads(_cfg_path.read_text(encoding="utf-8"))
+except Exception as e:
+    print("config.json not loaded:", e)
+
+def _cfg(key, default=""):
+    v = os.getenv(key)
+    if v:
+        return v.strip()
+    v = _CONFIG.get(key)
+    return str(v).strip() if v is not None else default
+
 # Supabase Cloud Config (Persistent Database & Auto-Recovery)
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+SUPABASE_URL = _cfg("SUPABASE_URL").rstrip("/")
+SUPABASE_KEY = _cfg("SUPABASE_KEY")
+SUPABASE_SERVICE_KEY = _cfg("SUPABASE_SERVICE_KEY")
+# Firebase Realtime Database (project "zenbio-pro-sellbot", locked rules)
+FIREBASE_URL = _cfg("FIREBASE_URL").rstrip("/")
+FIREBASE_SECRET = _cfg("FIREBASE_SECRET")
+# Surokkha Pay auto-deposit (2026-12-06): bKash/Nagad auto-verify via
+# surokkhait.com. The key lives ONLY in config.json on the VPS (from
+# the Surokkha dashboard Overview page) - never hardcoded, never in git.
+SUROKKHA_API_KEY = _cfg("SUROKKHA_API_KEY")
+SUROKKHA_BASE_URL = _cfg("SUROKKHA_BASE_URL", "https://surokkhait.com").rstrip("/")
+SUROKKHA_WEBHOOK_URL = _cfg("SUROKKHA_WEBHOOK_URL")
+# Merchant personal numbers on the Surokkha account (owner's elder
+# brother's account, confirmed 2026-12-06): buyers pay to these.
+SUROKKHA_BKASH_NUMBER = "01335645479"
+SUROKKHA_NAGAD_NUMBER = "01876685711"
+SUROKKHA_POLL_INTERVAL_S = 60      # verify-payment check cadence
+SUROKKHA_POLL_TIMEOUT_S = 30 * 60  # stop polling after 30 minutes
+# Public inbox link shown above the delivered Gmail on Muse accounts
+YOPMAIL_URL = "https://yopmail.com/"
+
+# Referral reward (2026-12-06): $0.60 to the referrer when a referred
+# user completes their FIRST purchase (not on join).
+REFERRAL_REWARD = 0.60 
 
 # Mandatory Force-Join Channels (Both Strictly Enforced!)
 CHANNEL_1_URL = "https://t.me/DARK67HACK"
@@ -173,6 +218,8 @@ def product_in_stock(p) -> bool:
     dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
     if dtype == "manual":
         return True
+    if is_shared_product(p):
+        return shared_remaining(p["id"], p) > 0
     if p["api_product_id"]:
         stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
         return stk > 0
@@ -180,11 +227,12 @@ def product_in_stock(p) -> bool:
 
 
 def deposit_menu_kb(uid, rate):
-    """Deposit menu (redesign): ONLY bKash + Nagad buttons."""
+    """Deposit menu: manual bKash/Nagad (TrxID) + Surokkha auto-pay."""
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn(f"🃜 bKash (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:bkash", style="success"),
         sbtn(f"🃚 Nagad (Send Money • 1$ = ৳{rate:.2f})", callback_data="dep_method:nagad", style="success"),
+        sbtn(f"✪ Pay via Surokkha (Auto • 1$ = ৳{rate:.2f})", callback_data="dep_method:surokkha", style="success"),
         sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
     return kb
@@ -195,6 +243,7 @@ TR = {
         "btn_orders": "⚝ My Orders",
         "btn_wallet": "🃜 Wallet",
         "btn_chat": "✮𓏲ּ𝄢 Live Chat",
+        "btn_refer": "✿ Refer & Earn",
         "btn_support": "❆ Support",
         "btn_about": "ⓘ About",
         "btn_lang": "Language",
@@ -229,7 +278,7 @@ TR = {
         "oos_alert": "এই প্রোডাক্টটির স্টক বর্তমানে শেষ! নতুন স্টক আসলে @DARK67HACK চ্যানেলে জানানো হবে।",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad Send Money-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
-        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
+        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash / Nagad:</b> অবশ্যই <b>Send Money</b> করতে হবে\n<b>Surokkha (Auto):</b> পেমেন্ট পেজে পে করলেই অটো ভেরিফাই হবে, TrxID আলাদা করে পাঠাতে হবে না।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
         "insuff_bal": "<b>পর্যাপ্ত ব্যালেন্স নেই</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n<b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\nপ্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:",
         "no_orders": "⚝ <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
         "orders_history": "⚝ <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন",
@@ -252,6 +301,7 @@ TR = {
         "btn_orders": "⚝ My Orders",
         "btn_wallet": "🃜 Wallet",
         "btn_chat": "✮𓏲ּ𝄢 Live Chat",
+        "btn_refer": "✿ Refer & Earn",
         "btn_support": "❆ Support",
         "btn_about": "ⓘ About",
         "btn_lang": "Language",
@@ -286,7 +336,7 @@ TR = {
         "oos_alert": "𝐓𝐇𝐈𝐒 𝐏𝐑𝐎𝐃𝐔𝐂𝐓 𝐈𝐒 𝐂𝐔𝐑𝐑𝐄𝐍𝐓𝐋𝐘 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊! 𝐑𝐄𝐒𝐓𝐎𝐂𝐊𝐒 𝐀𝐑𝐄 𝐀𝐍𝐍𝐎𝐔𝐍𝐂𝐄𝐃 𝐈𝐍 @DARK67HACK.",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>𝐘𝐎𝐔𝐑 𝐒𝐇𝐎𝐏 𝐖𝐀𝐋𝐋𝐄𝐓 & 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐀𝐌𝐄:</b> {name}\n<b>𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐎𝐑𝐃𝐄𝐑𝐒:</b> <code>{orders_cnt}</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐓𝐎𝐏 𝐔𝐏 𝐕𝐈𝐀 𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘!</i>",
-        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐘𝐎𝐔 𝐌𝐔𝐒𝐓 𝐔𝐒𝐄 <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b>\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
+        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐘𝐎𝐔 𝐌𝐔𝐒𝐓 𝐔𝐒𝐄 <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b>\n<b>𝐒𝐔𝐑𝐎𝐊𝐊𝐇𝐀 (𝐀𝐔𝐓𝐎):</b> 𝐏𝐀𝐘 𝐎𝐍 𝐓𝐇𝐄 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐏𝐀𝐆𝐄 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃, 𝐍𝐎 𝐓𝐑𝐗𝐈𝐃 𝐍𝐄𝐄𝐃𝐄𝐃.\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
         "insuff_bal": "<b>𝐈𝐍𝐒𝐔𝐅𝐅𝐈𝐂𝐈𝐄𝐍𝐓 𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐎𝐑𝐃𝐄𝐑 𝐓𝐎𝐓𝐀𝐋:</b> <code>${total:.2f} USDT</code>\n<b>𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n\n𝐏𝐋𝐄𝐀𝐒𝐄 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐈𝐍𝐓𝐎 𝐘𝐎𝐔𝐑 𝐖𝐀𝐋𝐋𝐄𝐓 𝐅𝐈𝐑𝐒𝐓:",
         "no_orders": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐘𝐎𝐔 𝐇𝐀𝐕𝐄𝐍'𝐓 𝐏𝐋𝐀𝐂𝐄𝐃 𝐀𝐍𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐘𝐄𝐓.",
         "orders_history": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐇𝐈𝐒𝐓𝐎𝐑𝐘</b>\n━━━━━━━━━━━━━━━━━━━━\n𝐓𝐀𝐏 𝐀𝐍 𝐎𝐑𝐃𝐄𝐑 𝐁𝐄𝐋𝐎𝐖 𝐓𝐎 𝐕𝐈𝐄𝐖 𝐃𝐄𝐓𝐀𝐈𝐋𝐒",
@@ -549,6 +599,35 @@ def ensure_extended_schema():
             created_at      TEXT DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_stock_items_product ON stock_items(product_id, sold);
+        -- Sales/stock events (2026-12-06): purchases, stock-outs, restocks.
+        CREATE TABLE IF NOT EXISTS stock_events (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id      INTEGER,
+            product_title   TEXT,
+            event           TEXT NOT NULL,
+            qty             INTEGER DEFAULT 1,
+            order_code      TEXT DEFAULT NULL,
+            remaining_stock INTEGER DEFAULT NULL,
+            created_at      TEXT DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_events_product ON stock_events(product_id);
+        -- Referrals (2026-12-06): $0.60 to the referrer on the referred
+        -- user's FIRST completed purchase (not on join). One row per
+        -- referred user (UNIQUE referred_id); reward paid once, ever.
+        CREATE TABLE IF NOT EXISTS referrals (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            referrer_id     INTEGER NOT NULL,
+            referred_id     INTEGER NOT NULL,
+            code            TEXT,
+            status          TEXT DEFAULT 'joined',
+            reward_paid     INTEGER DEFAULT 0,
+            reward_amount   REAL DEFAULT 0.0,
+            order_code      TEXT DEFAULT NULL,
+            created_at      TEXT DEFAULT (datetime('now')),
+            purchased_at    TEXT DEFAULT NULL,
+            UNIQUE(referred_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
         """)
         user_cols = [r["name"] for r in con.execute("PRAGMA table_info(users)").fetchall()]
         if "balance" not in user_cols:
@@ -579,10 +658,29 @@ def ensure_extended_schema():
             con.execute("ALTER TABLE products ADD COLUMN category_raw TEXT DEFAULT NULL")
         if "delivery_type" not in prod_cols:
             con.execute("ALTER TABLE products ADD COLUMN delivery_type TEXT")
+        if "cost_price" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN cost_price REAL DEFAULT NULL")
+        if "extra_text" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN extra_text TEXT DEFAULT NULL")
+        # SHARED FILE (2026-12-06): one file sells to many buyers. New
+        # columns only — a product is either per-piece (shared_flag=0,
+        # the default) or shared; no existing row is touched.
+        if "shared_flag" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN shared_flag INTEGER DEFAULT 0")
+        if "shared_total" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN shared_total INTEGER DEFAULT NULL")
+        if "shared_left" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN shared_left INTEGER DEFAULT NULL")
         # Existing products: no API link = manual (old behaviour), API link = auto.
         # Only NULL rows are touched, so an admin-changed type is never reverted.
         con.execute("UPDATE products SET delivery_type='manual' WHERE delivery_type IS NULL AND api_product_id IS NULL")
         con.execute("UPDATE products SET delivery_type='auto' WHERE delivery_type IS NULL AND api_product_id IS NOT NULL")
+
+        ord_cols = [r["name"] for r in con.execute("PRAGMA table_info(orders)").fetchall()]
+        if "cost_price" not in ord_cols:
+            con.execute("ALTER TABLE orders ADD COLUMN cost_price REAL DEFAULT NULL")
+        if "buyer_username" not in ord_cols:
+            con.execute("ALTER TABLE orders ADD COLUMN buyer_username TEXT DEFAULT NULL")
 
         folder_cols = [r["name"] for r in con.execute("PRAGMA table_info(custom_folders)").fetchall()]
         if "parent_id" not in folder_cols:
@@ -611,6 +709,14 @@ def ensure_extended_schema():
             con.execute("ALTER TABLE deposit_requests ADD COLUMN usdt_rate REAL DEFAULT 0.0")
         if "tx_id" not in dep_cols:
             con.execute("ALTER TABLE deposit_requests ADD COLUMN tx_id TEXT DEFAULT NULL")
+        if "surokkha_invoice_id" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_invoice_id TEXT DEFAULT NULL")
+        if "surokkha_status" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_status TEXT DEFAULT NULL")
+        if "surokkha_last_checked" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_last_checked TEXT DEFAULT NULL")
+        if "surokkha_poll_until" not in dep_cols:
+            con.execute("ALTER TABLE deposit_requests ADD COLUMN surokkha_poll_until TEXT DEFAULT NULL")
 
         defaults = {
             "pandora_api_key": DEFAULT_PANDORA_API_KEY,
@@ -643,11 +749,15 @@ SUPABASE_TABLES = [
     ("used_transactions", "tx_id"),
     ("settings", "key"),
     ("live_chat_messages", "id"),
+    ("stock_events", "id"),
+    ("referrals", "id"),
 ]
 
 def get_supabase_creds():
     url = SUPABASE_URL or get_setting("supabase_url", "").strip().rstrip("/")
-    key = SUPABASE_KEY or get_setting("supabase_key", "").strip()
+    # Prefer the service_role key (bypasses locked RLS); fall back to the
+    # anon key / in-bot setting for backwards compatibility.
+    key = SUPABASE_SERVICE_KEY or SUPABASE_KEY or get_setting("supabase_key", "").strip()
     return url, key
 
 def supabase_is_configured() -> bool:
@@ -676,16 +786,67 @@ def supabase_upsert_rows(table: str, conflict_col: str, rows: list):
         log.warning(f"Supabase upsert failed ({table}): {e}")
         return False
 
+def firebase_put(path: str, payload: dict) -> bool:
+    """PUT one JSON document to Firebase Realtime Database.
+    Uses FIREBASE_SECRET (DB secret) when set; the locked rules deny
+    unauthenticated writes, so without a secret this logs a warning
+    and skips. TODO: fetch the DB secret / service-account JSON from
+    the Firebase console at build time and put it in config.json."""
+    if not FIREBASE_URL:
+        return False
+    try:
+        parts = [urllib.parse.quote(str(seg), safe="") for seg in str(path).strip("/").split("/") if seg]
+        url = FIREBASE_URL + "/" + "/".join(parts) + ".json"
+        if FIREBASE_SECRET:
+            url += "?auth=" + urllib.parse.quote(FIREBASE_SECRET)
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="PUT")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
+        return True
+    except Exception as e:
+        log.warning(f"Firebase push failed ({path}): {e}")
+        return False
+
+def log_stock_event(pid: int, event: str, qty: int = 1, order_code=None, remaining=None):
+    """Record a stock event locally + mirror it to Supabase and Firebase.
+    Events: 'purchase', 'manual_pending', 'stock_out', 'restock'."""
+    try:
+        p = get_product(pid)
+        title = clean_product_title(p["title"]) if p else ""
+        with db() as con:
+            cur = con.execute(
+                "INSERT INTO stock_events(product_id, product_title, event, qty, order_code, remaining_stock) VALUES(?,?,?,?,?,?)",
+                (pid, title, event, qty, order_code, remaining),
+            )
+            eid = cur.lastrowid
+            con.commit()
+        supabase_sync_row_by_pk("stock_events", "id", eid)
+    except Exception as e:
+        log.warning(f"log_stock_event failed: {e}")
+
 def supabase_sync_row_by_pk(table: str, pk_col: str, pk_val):
-    if not supabase_is_configured():
-        return
+    """Mirror one local row to Supabase AND Firebase (same row, same key).
+    Supabase uses the service_role key when set in config (TODO: fetch it
+    — the anon key cannot write through the locked RLS rules).
+    Firebase uses FIREBASE_SECRET (TODO: fetch it at build time).
+    Either backend missing just logs a warning; the bot never crashes
+    on a sync failure."""
+    row = None
     try:
         with db() as con:
             row = con.execute(f"SELECT * FROM {table} WHERE {pk_col}=?", (pk_val,)).fetchone()
-        if row:
-            supabase_upsert_rows(table, pk_col, [dict(row)])
     except Exception as e:
-        log.warning(f"Supabase row sync error ({table}): {e}")
+        log.warning(f"Cloud row sync read error ({table}): {e}")
+        return
+    if not row:
+        return
+    d = dict(row)
+    if supabase_is_configured():
+        try:
+            supabase_upsert_rows(table, pk_col, [d])
+        except Exception as e:
+            log.warning(f"Supabase row sync error ({table}): {e}")
+    firebase_put(f"{table}/{pk_val}", d)
 
 def supabase_fetch_all_rows(table: str) -> list:
     url_base, api_key = get_supabase_creds()
@@ -1120,10 +1281,121 @@ def pop_stock_pieces(pid: int, qty: int):
 
 
 def refresh_stock_count(pid: int):
-    """Keep products.stock_int in sync with the unsold-piece count."""
-    n = count_unsold_stock(pid)
+    """Keep products.stock_int in sync with the unsold-piece count.
+    Shared products keep stock_int == shared_left instead (their one
+    stored file row is never popped, so the piece count would lie)."""
+    _p = get_product(pid)
+    if _p and is_shared_product(_p):
+        n = shared_remaining(pid, _p)
+    else:
+        n = count_unsold_stock(pid)
     with db() as con:
         con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (n, str(n), pid))
+        con.commit()
+    supabase_sync_row_by_pk("products", "id", pid)
+    if n > 0:
+        clear_stock_out_alert(pid)
+    else:
+        notify_stock_out(pid)
+
+# ---------------- SHARED-FILE PRODUCTS (2026-12-06) ----------------
+# One file sells to MANY buyers: the file itself is the product (even a
+# .txt — in shared mode it is never unpacked into text pieces). The file
+# is stored once as a single stock_items row that is NEVER marked sold;
+# products.shared_left drops by 1 per completed sale and the product is
+# sold out at 0. A product is either per-piece or shared, never both.
+def is_shared_product(p) -> bool:
+    """True when the product sells one shared file to many buyers."""
+    try:
+        return bool(p and "shared_flag" in p.keys() and int(p["shared_flag"] or 0) == 1)
+    except Exception:
+        return False
+
+
+def shared_remaining(pid, p=None) -> int:
+    """How many shared sales are left (0 when not a shared product)."""
+    p = p or get_product(pid)
+    if not p:
+        return 0
+    try:
+        return max(0, int(p["shared_left"] or 0))
+    except Exception:
+        return 0
+
+
+def get_shared_piece(pid):
+    """The single stored file piece of a shared product (never popped)."""
+    with db() as con:
+        row = con.execute(
+            "SELECT id, kind, content, file_id, file_name, file_size, mime_type FROM stock_items "
+            "WHERE product_id=? AND sold=0 ORDER BY id ASC LIMIT 1", (pid,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def set_shared_file(pid: int, piece: dict, total: int) -> bool:
+    """Attach ONE file as the shared product file and set the buyer
+    count. Refused when the product already is shared or already has
+    unsold per-piece stock (a product is either per-piece or shared).
+    The file row is stored like any file piece but is NEVER marked sold;
+    it is re-sent on every shared sale. Returns True on success."""
+    total = max(1, int(total))
+    p = get_product(pid)
+    if not p or is_shared_product(p):
+        return False
+    if count_unsold_stock(pid) > 0:
+        return False
+    with db() as con:
+        con.execute(
+            "INSERT INTO stock_items(product_id, content, kind, file_id, file_name, file_size, mime_type, sold) VALUES(?,?,?,?,?,?,?,0)",
+            (pid, _file_piece_label(piece), piece.get("kind"), piece.get("file_id"),
+             piece.get("file_name"), piece.get("file_size"), piece.get("mime_type")),
+        )
+        con.execute(
+            "UPDATE products SET shared_flag=1, shared_total=?, shared_left=?, stock_int=?, stock_display=? WHERE id=?",
+            (total, total, total, str(total), pid),
+        )
+        con.commit()
+    clear_stock_out_alert(pid)
+    supabase_sync_row_by_pk("products", "id", pid)
+    log_stock_event(pid, "shared_set", total, None, total)
+    return True
+
+
+def shared_decrement(pid: int, qty: int) -> bool:
+    """Atomically sell `qty` shared copies. False when not enough left
+    (the caller refunds in full — the buyer is never charged). The
+    UPDATE itself is the guard, so two simultaneous buys cannot
+    oversell past 0."""
+    qty = max(1, int(qty))
+    with db() as con:
+        cur = con.execute(
+            "UPDATE products SET shared_left = shared_left - ? WHERE id=? AND shared_flag=1 AND shared_left >= ?",
+            (qty, pid, qty),
+        )
+        if cur.rowcount != 1:
+            con.rollback()
+            return False
+        con.execute(
+            "UPDATE products SET stock_int=shared_left, stock_display=CAST(shared_left AS TEXT) WHERE id=?",
+            (pid,),
+        )
+        con.commit()
+    supabase_sync_row_by_pk("products", "id", pid)
+    if shared_remaining(pid) > 0:
+        clear_stock_out_alert(pid)
+    else:
+        notify_stock_out(pid)
+    return True
+
+
+def shared_add_back(pid: int, qty: int):
+    """Give back `qty` shared sales (only when a shared delivery fails
+    after the decrement — the buyer is refunded and the count restored)."""
+    qty = max(1, int(qty))
+    left = shared_remaining(pid) + qty
+    with db() as con:
+        con.execute("UPDATE products SET shared_left=?, stock_int=?, stock_display=? WHERE id=?", (left, left, str(left), pid))
         con.commit()
     supabase_sync_row_by_pk("products", "id", pid)
 
@@ -1180,15 +1452,17 @@ def _piece_label(piece):
     return str(piece or "")
 
 
-def _file_piece_from_message(message):
+def _file_piece_from_message(message, as_file=False):
     """Build a file-piece dict from a document / photo / video message.
     Returns ('txt', None) for a .txt document (caller keeps the text
     path), (dict, None) for any other file, (None, 'empty') when the
-    message carries no file at all. Any extension is accepted."""
+    message carries no file at all. Any extension is accepted.
+    as_file=True (shared mode): even a .txt document is kept as a FILE
+    piece — the file ITSELF is the product, its text is never unpacked."""
     doc = getattr(message, "document", None)
     if doc is not None:
         fname = (doc.file_name or "").lower()
-        if fname.endswith(".txt"):
+        if fname.endswith(".txt") and not as_file:
             return "txt", None
         return {
             "kind": "file",
@@ -1599,8 +1873,8 @@ def sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True):
                 info_txt = existing["info_text"] if (existing["info_text"] and "✄" in existing["info_text"]) else build_api_description(item)
 
                 con.execute(
-                    "UPDATE products SET price=?, api_base_price=?, api_variant_id=?, stock_display=?, stock_int=?, category_raw=?, info_text=?, active=1 WHERE id=?",
-                    (new_sell_price, str(new_api_base), variant_id, new_stock_str, new_stock, str(api_cat or ""), info_txt, existing["id"])
+                    "UPDATE products SET price=?, cost_price=?, api_base_price=?, api_variant_id=?, stock_display=?, stock_int=?, category_raw=?, info_text=?, active=1 WHERE id=?",
+                    (new_sell_price, float(new_api_base), str(new_api_base), variant_id, new_stock_str, new_stock, str(api_cat or ""), info_txt, existing["id"])
                 )
                 processed += 1
                 if notify_stock_alerts and initial_seed_done and new_stock > old_stock:
@@ -1619,10 +1893,10 @@ def sync_products_from_pandora_api(import_new=True, notify_stock_alerts=True):
                 sell_price = max(0.01, round(new_api_base + global_markup, 2))
                 cur = con.execute(
                     """INSERT INTO products(
-                        title, info_text, price, api_product_id, api_variant_id, api_base_price,
+                        title, info_text, price, cost_price, api_product_id, api_variant_id, api_base_price,
                         custom_markup, is_home, folder_name, stock_display, stock_int, category_raw, active
-                    ) VALUES(?,?,?,?,?,?,NULL,0,?,?,?,?,1)""",
-                    (name, info_txt, sell_price, api_pid, variant_id, str(new_api_base), folder_cat, new_stock_str, new_stock, str(api_cat or ""))
+                    ) VALUES(?,?,?,?,?,NULL,0,?,?,?,?,1)""",
+                    (name, info_txt, sell_price, float(new_api_base), api_pid, variant_id, str(new_api_base), folder_cat, new_stock_str, new_stock, str(api_cat or ""))
                 )
                 new_pid = cur.lastrowid
                 processed += 1
@@ -1794,6 +2068,7 @@ def main_menu_kb(user_id: int):
         sbtn(t(user_id, "btn_orders"), callback_data="orders", style="success"),
     )
     kb.add(sbtn(t(user_id, "btn_chat"), callback_data="live_chat", style="success"))
+    kb.add(sbtn(t(user_id, "btn_refer"), callback_data="refer", style="success"))
     return kb
 
 def main_menu_text(user):
@@ -1970,8 +2245,10 @@ def render_product_page(chat_id, user_id, pid, qty=1, edit_msg_id=None):
         if p["api_product_id"]:
             stk = int(p["stock_int"]) if ("stock_int" in p.keys() and p["stock_int"] is not None) else 1
         else:
-            stk = count_unsold_stock(pid)
+            stk = _remaining_stock(pid, p)
         stock_badge = t(user_id, "stock_in", stk=stk) if stk > 0 else t(user_id, "stock_out")
+        if is_shared_product(p):
+            stock_badge += " • Shared"
 
     cleaned_info = clean_product_info(p["info_text"])
     footer = (
@@ -2000,15 +2277,32 @@ def render_product_page(chat_id, user_id, pid, qty=1, edit_msg_id=None):
 def cmd_start(message):
     bot.clear_step_handler_by_chat_id(message.chat.id)
     clear_user_session(message.from_user.id)
+    # New-user check BEFORE save_user: only a first-ever join via a
+    # referral link counts (an existing user re-tapping a link earns nothing).
+    is_new_user = False
+    try:
+        with db() as con:
+            is_new_user = con.execute("SELECT 1 FROM users WHERE user_id=?", (message.from_user.id,)).fetchone() is None
+    except Exception:
+        is_new_user = False
     save_user(message.from_user)
 
     args = message.text.split(maxsplit=1)
     buy_pid = None
-    if len(args) > 1 and args[1].startswith("buy_"):
-        try:
-            buy_pid = int(args[1].split("_", 1)[1])
-        except Exception:
-            buy_pid = None
+    ref_uid = None
+    if len(args) > 1:
+        if args[1].startswith("buy_"):
+            try:
+                buy_pid = int(args[1].split("_", 1)[1])
+            except Exception:
+                buy_pid = None
+        elif args[1].startswith("ref_"):
+            try:
+                ref_uid = int(args[1].split("_", 1)[1])
+            except Exception:
+                ref_uid = None
+    if ref_uid and is_new_user:
+        record_referral_join(ref_uid, message.from_user.id)
 
     # /start ALWAYS asks the language first (redesign spec).
     # cb_set_lang does the join check + menu after the user picks.
@@ -2179,6 +2473,32 @@ def cb_main(call):
     except Exception:
         bot.send_message(call.message.chat.id, main_menu_text(call.from_user), reply_markup=main_menu_kb(uid), parse_mode="HTML")
 
+@bot.callback_query_handler(func=lambda c: c.data == "refer")
+def cb_refer(call):
+    if not require_verified_call(call):
+        return
+    bot.answer_callback_query(call.id)
+    uid = call.from_user.id
+    joined, bought, earned = referral_stats(uid)
+    link = referral_link_for(uid)
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(sbtn("Share My Referral Link", url=f"https://t.me/share/url?url={urllib.parse.quote(link)}&text={urllib.parse.quote('Join ZENBIO PRO - premium AI accounts, VPN & more at the cheapest prices!')}", style="success"))
+    kb.add(sbtn(t(uid, "btn_back_main"), plain=True, callback_data="main", style="success"))
+    text = (
+        f"✿ <b>Refer &amp; Earn — ${REFERRAL_REWARD:.2f} per friend!</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"✮ Your referral link:\n<code>{safe_html(link)}</code>\n\n"
+        f"✙ Friends joined: <code>{joined}</code>\n"
+        f"✪ Friends who bought: <code>{bought}</code>\n"
+        f"🃜 Total earned: <code>${earned:.2f}</code>\n\n"
+        f"<i>You earn ${REFERRAL_REWARD:.2f} when a friend you invited makes their FIRST purchase. The bonus goes straight to your wallet balance.</i>"
+    )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+
+
 @bot.callback_query_handler(func=lambda c: c.data == "shop_folders")
 def cb_shop_folders(call):
     bot.clear_step_handler_by_chat_id(call.message.chat.id)
@@ -2249,14 +2569,488 @@ def cb_deposit_menu(call):
     uid = call.from_user.id
     rate, src = get_live_usdt_bdt_rate(force_refresh=True)
 
-    # Deposit menu: ONLY bKash + Nagad (redesign spec). TRC20/Binance flows
-    # stay in the code as dead branches but are no longer offered.
+    # Deposit menu: manual bKash/Nagad + Surokkha auto-pay. TRC20/Binance
+    # flows stay in the code as dead branches but are no longer offered.
     kb = deposit_menu_kb(uid, rate)
     text = t(uid, "dep_menu", rate=rate, src=safe_html(src))
     try:
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
     except Exception:
         bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+
+# ============================================================
+#  SUROKKHA PAY — AUTO DEPOSIT (2026-12-06)
+#  bKash/Nagad auto-verify via https://surokkhait.com.
+#  NOT a direct gateway: the buyer Send-Moneys to the merchant's
+#  personal number and submits the TrxID on Surokkha's payment page;
+#  Surokkha auto-verifies it via the SMS App on the merchant's phone.
+#  Merchant numbers below are the Surokkha account's (owner's elder
+#  brother's account, confirmed 2026-12-06). The API key lives ONLY in
+#  config.json on the VPS (Surokkha dashboard -> Overview page).
+#  Flow: user picks bKash/Nagad + a USD amount -> bot converts to BDT
+#  with the live USDT/BDT rate -> create-payment -> buyer gets the
+#  payment_url button -> the 60 s poller calls verify-payment until the
+#  invoice is paid (max 30 min) -> credit exactly once (atomic
+#  UPDATE ... WHERE status='pending'). Success/return URLs are NEVER
+#  trusted - every credit follows a verify-payment "paid".
+#  The manual bKash/Nagad TrxID flow is untouched (fallback).
+# ============================================================
+def surokkha_is_configured() -> bool:
+    return bool(SUROKKHA_API_KEY and SUROKKHA_BASE_URL)
+
+
+def _surokkha_request(method, path, payload=None):
+    """Low-level Surokkha API call (stdlib urllib, like the rest of the bot).
+    Returns (http_code, data_dict_or_None, error_str_or_None).
+    429 comes back as code 429 so the caller can back off; a network
+    failure comes back as code 0."""
+    if not SUROKKHA_API_KEY:
+        return 0, None, "Surokkha API key not configured"
+    url = f"{SUROKKHA_BASE_URL}{path}"
+    headers = {"X-API-Key": SUROKKHA_API_KEY, "Content-Type": "application/json", "User-Agent": "ZENBIO-PRO-SellBot/1.0"}
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            try:
+                return resp.status, (json.loads(raw) if raw else {}), None
+            except Exception:
+                return resp.status, {"raw": raw}, None
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read().decode("utf-8")
+            data = json.loads(raw) if raw else None
+        except Exception:
+            data = None
+        return e.code, data, f"HTTP {e.code}"
+    except Exception as e:
+        return 0, None, str(e)
+
+
+def surokkha_create_payment(user_id, user_name, method, usdt_amt, bdt_amt, order_id):
+    """POST /api/v1/surokkha-pay/create-payment.
+    Returns (ok, data_or_None, error_str_or_None). error 'rate_limited'
+    means HTTP 429 - caller should back off and retry later."""
+    payload = {
+        "customer_name": (user_name or f"User {user_id}")[:100],
+        "customer_email": f"user{user_id}@zenbio.local",
+        "amount": bdt_amt,
+        "currency": "BDT",
+        "payment_method": method,
+        "order_id": order_id,
+    }
+    if SUROKKHA_WEBHOOK_URL:
+        payload["webhook_url"] = SUROKKHA_WEBHOOK_URL
+    code, data, err = _surokkha_request("POST", "/api/v1/surokkha-pay/create-payment", payload)
+    if code == 429:
+        return False, data, "rate_limited"
+    if code in (200, 201) and data and data.get("payment_url") and data.get("invoice_id"):
+        return True, data, None
+    return False, data, (err or f"HTTP {code}")
+
+
+def surokkha_verify_payment(invoice_id):
+    """GET /api/v1/surokkha-pay/verify-payment/{invoice_id}.
+    Returns (status_or_None, data, rate_limited). status None = transient
+    error (network / 5xx / unexpected body) - retry on the next cycle.
+    Statuses: pending / paid / failed / cancelled."""
+    code, data, err = _surokkha_request(
+        "GET", f"/api/v1/surokkha-pay/verify-payment/{urllib.parse.quote(str(invoice_id), safe='')}"
+    )
+    if code == 429:
+        return None, data, True
+    if code == 200 and data and data.get("status"):
+        return str(data["status"]).lower(), data, False
+    log.warning(f"Surokkha verify failed invoice {invoice_id}: {err}")
+    return None, data, False
+
+
+def surokkha_credit_once(dep_id, verify_data=None):
+    """Credit a Surokkha deposit EXACTLY ONCE. The status flip is atomic
+    (UPDATE ... WHERE status='pending'); if another path already
+    processed this deposit (manual approve / webhook), rowcount is 0 and
+    nothing is credited twice. Returns True only when THIS call credited."""
+    with db() as con:
+        dep = con.execute("SELECT * FROM deposit_requests WHERE id=?", (dep_id,)).fetchone()
+        if not dep or dep["status"] != "pending":
+            return False
+        # Sanity: the verified BDT amount must match what we asked for.
+        # A mismatch means the buyer paid a different amount - leave it
+        # pending for manual review instead of crediting the wrong value.
+        if verify_data:
+            try:
+                paid_bdt = float(verify_data.get("amount") or 0)
+                if paid_bdt > 0 and abs(paid_bdt - float(dep["bdt_amount"] or 0)) > 1.0:
+                    log.warning(f"Surokkha amount mismatch #DEP{dep_id}: verified ৳{paid_bdt:.2f} vs expected ৳{float(dep['bdt_amount'] or 0):.2f} - manual review")
+                    return False
+            except Exception:
+                pass
+        cur = con.execute(
+            "UPDATE deposit_requests SET status='approved', surokkha_status='paid' WHERE id=? AND status='pending'",
+            (dep_id,),
+        )
+        con.commit()
+        if cur.rowcount != 1:
+            return False
+    supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+    new_bal = add_user_balance(dep["user_id"], float(dep["amount"]))
+    try:
+        bot.send_message(
+            dep["user_id"],
+            t(dep["user_id"], "deposit_approved", dep_id=dep_id, amt=float(dep["amount"]), bal=new_bal),
+            reply_markup=main_menu_kb(dep["user_id"]),
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+    try:
+        bot.send_message(
+            ADMIN_ID,
+            f"✪ <b>Surokkha Auto Deposit Approved! (#DEP{dep_id})</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"✮ User: <code>{dep['user_id']}</code>\n"
+            f"🃜 <b>Method:</b> {safe_html(dep['method_name'] or 'Surokkha')}\n"
+            f"🃜 <b>Credited:</b> <code>+${float(dep['amount']):.2f} USDT</code> (৳{float(dep['bdt_amount'] or 0):.2f})\n"
+            f"🃜 <b>Invoice:</b> <code>{safe_html(dep['surokkha_invoice_id'] or '')}</code>\n"
+            f"🃜 <b>New balance:</b> <code>${new_bal:.2f} USDT</code>",
+        )
+    except Exception:
+        pass
+    return True
+
+
+def start_surokkha_payment(chat_id, user_id, user_name, method, usdt_amt, rate, edit_msg_id=None):
+    """Create the Surokkha invoice for one deposit and send the buyer the
+    payment link. The deposit_requests row is created FIRST (status
+    pending) so order_id = DEP<id> exists before the API call."""
+    m_title = "bKash" if method == "bkash" else "Nagad"
+    number = SUROKKHA_BKASH_NUMBER if method == "bkash" else SUROKKHA_NAGAD_NUMBER
+    bdt_total = round(usdt_amt * rate, 2)
+    kb_back = types.InlineKeyboardMarkup()
+    kb_back.add(sbtn(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    if not surokkha_is_configured():
+        if is_bn(user_id):
+            text = (
+                "✪ <b>Surokkha Auto-Pay এখনো চালু হয়নি।</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "অটো পেমেন্ট এখনো সেটআপ হয়নি — আপাতত ম্যানুয়াল bKash / Nagad Send Money দিয়ে ডিপোজিট করুন।"
+            )
+        else:
+            text = (
+                "✪ <b>Surokkha Auto-Pay is not set up yet.</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                "Auto-pay is not enabled yet — please use manual bKash / Nagad Send Money for now."
+            )
+        if edit_msg_id:
+            try:
+                bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb_back, parse_mode="HTML")
+            except Exception:
+                bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        return None
+
+    now = datetime.now(timezone.utc)
+    poll_until = (now + timedelta(seconds=SUROKKHA_POLL_TIMEOUT_S)).isoformat()
+    with db() as con:
+        cur = con.execute(
+            """INSERT INTO deposit_requests(user_id, amount, bdt_amount, usdt_rate, method_name, note, status, surokkha_status, surokkha_poll_until)
+               VALUES(?,?,?,?,?,?, 'pending', 'pending', ?)""",
+            (user_id, usdt_amt, bdt_total, rate, f"Surokkha {m_title} Auto",
+             "Surokkha auto-pay - awaiting payment verification", poll_until),
+        )
+        dep_id = cur.lastrowid
+        con.commit()
+
+    ok, data, err = surokkha_create_payment(user_id, user_name, method, usdt_amt, bdt_total, f"DEP{dep_id}")
+    if not ok:
+        with db() as con:
+            con.execute(
+                "UPDATE deposit_requests SET status='failed', surokkha_status='create_failed', note=? WHERE id=?",
+                (f"Surokkha create-payment failed: {err}", dep_id),
+            )
+            con.commit()
+        supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+        if is_bn(user_id):
+            text = (
+                f"✪ <b>Surokkha পেমেন্ট তৈরি হয়নি (#DEP{dep_id})</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"একটু পরে আবার চেষ্টা করুন, অথবা ম্যানুয়াল bKash / Nagad Send Money দিয়ে ডিপোজিট করুন। সমস্যা থাকলে {SUPPORT} কে জানান।"
+            )
+        else:
+            text = (
+                f"✪ <b>Surokkha payment could not be created (#DEP{dep_id})</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"Please try again in a minute, or use manual bKash / Nagad Send Money instead. Contact {SUPPORT} if it keeps failing."
+            )
+        if edit_msg_id:
+            try:
+                bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb_back, parse_mode="HTML")
+            except Exception:
+                bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, text, reply_markup=kb_back, parse_mode="HTML")
+        return None
+
+    invoice_id = data.get("invoice_id")
+    with db() as con:
+        con.execute(
+            "UPDATE deposit_requests SET surokkha_invoice_id=?, tx_id=? WHERE id=?",
+            (invoice_id, data.get("transaction_id"), dep_id),
+        )
+        con.commit()
+    supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+
+    kb = types.InlineKeyboardMarkup()
+    kb.add(sbtn(f"✪ Pay ৳{bdt_total:.2f} - Open Payment Page", url=data["payment_url"], style="success"))
+    kb.add(sbtn(t(user_id, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    if is_bn(user_id):
+        text = (
+            f"🃜 <b>Surokkha {m_title} Auto-Pay — পেমেন্ট করুন</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আপনার ডিপোজিট:</b> <code>${usdt_amt:.2f} USDT</code>\n"
+            f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"🃜 <b>মোট সেন্ড মানি করতে হবে:</b> <code>৳{bdt_total:.2f} টাকা</code>\n\n"
+            f"🃜 <b>{m_title} Personal Number:</b> <code>{number}</code>\n"
+            "✪ <b>পেমেন্টের ধরন:</b> অবশ্যই <b>Send Money</b> করতে হবে!\n\n"
+            "✮ নিচের বাটনে ক্লিক করে পেমেন্ট পেজে যান, টাকা Send Money করে TrxID জমা দিন — ভেরিফাই অটো হবে আর ব্যালেন্স নিজে নিজে যোগ হবে (সাধারণত কয়েক মিনিটের মধ্যে)।\n\n"
+            f"✮ ডিপোজিট আইডি: <code>#DEP{dep_id}</code> | ইনভয়েস: <code>{safe_html(str(invoice_id))}</code>"
+        )
+    else:
+        text = (
+            f"🃜 <b>Surokkha {m_title} Auto-Pay - Pay Now</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐘𝐎𝐔𝐑 𝐃𝐄𝐏𝐎𝐒𝐈𝐓:</b> <code>${usdt_amt:.2f} USDT</code>\n"
+            f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"🃜 <b>𝐓𝐎𝐓𝐀𝐋 𝐓𝐎 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘:</b> <code>৳{bdt_total:.2f} BDT</code>\n\n"
+            f"🃜 <b>{m_title} Personal Number:</b> <code>{number}</code>\n"
+            "✪ <b>𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐓𝐘𝐏𝐄:</b> <b>𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘</b> only!\n\n"
+            "✮ Tap the button below to open the payment page, Send Money and submit the TrxID there — verification is automatic and your balance credits by itself (usually within a few minutes).\n\n"
+            f"✮ Deposit ID: <code>#DEP{dep_id}</code> | Invoice: <code>{safe_html(str(invoice_id))}</code>"
+        )
+    if edit_msg_id:
+        try:
+            bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    else:
+        bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    return dep_id
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_surokkha_method:"))
+def cb_dep_surokkha_method(call):
+    if not require_verified_call(call):
+        return
+    _, method = call.data.split(":")
+    uid = call.from_user.id
+    bot.answer_callback_query(call.id)
+    rate, src = get_live_usdt_bdt_rate(force_refresh=True)
+    m_title = "bKash" if method == "bkash" else "Nagad"
+    kb = types.InlineKeyboardMarkup(row_width=4)
+    kb.row(
+        sbtn("$1", callback_data=f"dep_surokkha_qamt:{method}:1", style="success"),
+        sbtn("$2", callback_data=f"dep_surokkha_qamt:{method}:2", style="success"),
+        sbtn("$5", callback_data=f"dep_surokkha_qamt:{method}:5", style="success"),
+        sbtn("$10", callback_data=f"dep_surokkha_qamt:{method}:10", style="success"),
+    )
+    kb.row(
+        sbtn("$0.10", callback_data=f"dep_surokkha_qamt:{method}:0.1", style="success"),
+        sbtn("$0.20", callback_data=f"dep_surokkha_qamt:{method}:0.2", style="success"),
+        sbtn("$0.50", callback_data=f"dep_surokkha_qamt:{method}:0.5", style="success"),
+        sbtn("Custom Amount", callback_data=f"dep_surokkha_custom:{method}", style="success"),
+    )
+    kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+    if is_bn(uid):
+        text = (
+            f"✪ <b>Surokkha {m_title} Auto-Pay</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
+            "🃜 <b>আপনি কত ডলার ($) ডিপোজিট করতে চান?</b>\n"
+            "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>0.60</code>):\n"
+            "সেন্টও চলবে — <code>0.10</code>, <code>0.20</code>, <code>0.60</code>, <code>1.80</code> যেকোনো পরিমাণ লিখতে পারবেন, কোনো মিনিমাম নাই।"
+        )
+    else:
+        text = (
+            f"✪ <b>Surokkha {m_title} Auto-Pay</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
+            "𝐇𝐎𝐖 𝐌𝐀𝐍𝐘 𝐃𝐎𝐋𝐋𝐀𝐑𝐒 ($) 𝐃𝐎 𝐘𝐎𝐔 𝐖𝐀𝐍𝐓 𝐓𝐎 𝐃𝐄𝐏𝐎𝐒𝐈𝐓?\n"
+            "𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐎𝐑 𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐃𝐈𝐑𝐄𝐂𝐓𝐋𝐘 (𝐄.𝐆. 𝟎.𝟔𝟎):\n"
+            "𝐂𝐄𝐍𝐓𝐒 𝐖𝐎𝐑𝐊 𝐓𝐎𝐎 — 𝟎.𝟏𝟎, 𝟎.𝟐𝟎, 𝟎.𝟔𝟎, 𝟏.𝟖𝟎, 𝐀𝐍𝐘 𝐀𝐌𝐎𝐔𝐍𝐓, 𝐍𝐎 𝐌𝐈𝐍𝐈𝐌𝐔𝐌."
+        )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(call.message.chat.id, surokkha_amount_step, method, rate)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_surokkha_qamt:"))
+def cb_dep_surokkha_qamt(call):
+    _, method, amt_s = call.data.split(":")
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    rate, _ = get_live_usdt_bdt_rate(force_refresh=True)
+    start_surokkha_payment(call.message.chat.id, call.from_user.id, call.from_user.first_name, method, float(amt_s), rate, edit_msg_id=call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_surokkha_custom:"))
+def cb_dep_surokkha_custom(call):
+    _, method = call.data.split(":")
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    rate, _ = get_live_usdt_bdt_rate(force_refresh=True)
+    m_title = "bKash" if method == "bkash" else "Nagad"
+    uid = call.from_user.id
+    if is_bn(uid):
+        text = (
+            f"🃜 <b>Surokkha {m_title} — নিজের পরিমাণ লিখুন</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"যেমন: <code>0.60</code> লিখলে <code>৳{0.60 * rate:.2f}</code> সেন্ড মানি করতে হবে।\n\n"
+            "ডলারের পরিমাণ লিখে পাঠান (যেমন: <code>0.60</code> বা <code>1.80</code>):"
+        )
+    else:
+        text = (
+            f"🃜 <b>Surokkha {m_title} — 𝐄𝐍𝐓𝐄𝐑 𝐘𝐎𝐔𝐑 𝐎𝐖𝐍 𝐀𝐌𝐎𝐔𝐍𝐓</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"𝐄.𝐆. <code>0.60</code> = <code>৳{0.60 * rate:.2f}</code> 𝐓𝐎 𝐒𝐄𝐍𝐃.\n\n"
+            "𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐃𝐎𝐋𝐋𝐀𝐑 𝐀𝐌𝐎𝐔𝐍𝐓 (𝐄.𝐆. <code>0.60</code> 𝐎𝐑 <code>1.80</code>):"
+        )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(call.message.chat.id, surokkha_amount_step, method, rate)
+
+
+def surokkha_amount_step(message, method, rate):
+    if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
+        clear_user_session(message.from_user.id)
+        if message.text.strip() == "/cancel":
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+        return handle_bottom_reply_buttons(message)
+    try:
+        usdt_amt = round(float((message.text or "").strip()), 2)
+        if usdt_amt <= 0:
+            raise ValueError()
+    except Exception:
+        bot.reply_to(message, "𓏴 Invalid number (e.g. <code>0.60</code>) or /cancel:")
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, surokkha_amount_step, method, rate)
+    start_surokkha_payment(message.chat.id, message.from_user.id, message.from_user.first_name, method, usdt_amt, rate)
+
+
+def periodic_surokkha_poll():
+    """60 s poller (runs from the APScheduler loop): verify every pending
+    Surokkha invoice. Paid -> credit exactly once; failed/cancelled ->
+    reject + tell the user; 30 min timeout -> leave the deposit pending
+    for MANUAL review and tell the user + admin (with Approve/Reject
+    buttons). A 429 stops this cycle (backoff - next cycle retries)."""
+    if not surokkha_is_configured():
+        return
+    try:
+        with db() as con:
+            rows = con.execute(
+                "SELECT * FROM deposit_requests WHERE method_name LIKE 'Surokkha%' AND status='pending' AND surokkha_invoice_id IS NOT NULL ORDER BY id"
+            ).fetchall()
+    except Exception as e:
+        log.warning(f"Surokkha poll read error: {e}")
+        return
+    now = datetime.now(timezone.utc)
+    for dep in rows:
+        dep_id = dep["id"]
+        invoice_id = dep["surokkha_invoice_id"]
+        try:
+            until = datetime.fromisoformat(dep["surokkha_poll_until"]) if dep["surokkha_poll_until"] else None
+        except Exception:
+            until = None
+        if until and now > until:
+            # Timeout: stop polling, keep the deposit pending for manual
+            # review (admin can still Approve/Reject from the DM below).
+            with db() as con:
+                cur = con.execute(
+                    "UPDATE deposit_requests SET surokkha_status='timeout' WHERE id=? AND surokkha_status='pending'",
+                    (dep_id,),
+                )
+                con.commit()
+                if cur.rowcount != 1:
+                    continue
+            supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+            try:
+                if is_bn(dep["user_id"]):
+                    u_text = (
+                        f"𖣘 <b>Surokkha পেমেন্ট এখনো কনফার্ম হয়নি (#DEP{dep_id})</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"আপনার <code>${float(dep['amount']):.2f}</code> পেমেন্টটি ৩০ মিনিটে অটো ভেরিফাই হয়নি। "
+                        f"অ্যাডমিন ম্যানুয়ালি চেক করবেন — কোনো সমস্যা হলে {SUPPORT} কে জানান।"
+                    )
+                else:
+                    u_text = (
+                        f"𖣘 <b>Surokkha payment not confirmed yet (#DEP{dep_id})</b>\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n\n"
+                        f"Your <code>${float(dep['amount']):.2f}</code> payment was not auto-verified within 30 minutes. "
+                        f"An admin will check it manually — contact {SUPPORT} if needed."
+                    )
+                bot.send_message(dep["user_id"], u_text, reply_markup=main_menu_kb(dep["user_id"]), parse_mode="HTML")
+            except Exception:
+                pass
+            adm_kb = types.InlineKeyboardMarkup(row_width=2)
+            adm_kb.add(
+                sbtn(f"✪ Approve (${float(dep['amount']):.2f} USDT)", style="success", callback_data=f"adm_dep_ok:{dep_id}"),
+                sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
+            )
+            try:
+                bot.send_message(
+                    ADMIN_ID,
+                    f"𖣘 <b>Surokkha payment timed out - manual review (#DEP{dep_id})</b>\n"
+                    f"✮ User: <code>{dep['user_id']}</code> | <code>${float(dep['amount']):.2f}</code> (৳{float(dep['bdt_amount'] or 0):.2f})\n"
+                    f"🃜 Invoice: <code>{safe_html(str(invoice_id))}</code>\n"
+                    "Check the TrxID / Surokkha dashboard, then Approve or Reject:",
+                    reply_markup=adm_kb,
+                )
+            except Exception:
+                pass
+            continue
+        status, data, rate_limited = surokkha_verify_payment(invoice_id)
+        if rate_limited:
+            log.warning("Surokkha verify hit 429 - backing off this poll cycle")
+            return
+        if status is None:
+            continue
+        if status == "paid":
+            surokkha_credit_once(dep_id, data)
+        elif status in ("failed", "cancelled"):
+            with db() as con:
+                con.execute("UPDATE deposit_requests SET status='rejected', surokkha_status=? WHERE id=? AND status='pending'", (status, dep_id))
+                con.commit()
+            supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+            try:
+                if is_bn(dep["user_id"]):
+                    u_text = (
+                        f"𓏴 <b>Surokkha পেমেন্ট {status} হয়েছে (#DEP{dep_id})</b>\n"
+                        f"আপনার পেমেন্টটি {status} হয়েছে — কোনো ব্যালেন্স যোগ হয়নি। আবার চেষ্টা করুন বা {SUPPORT} কে জানান।"
+                    )
+                else:
+                    u_text = (
+                        f"𓏴 <b>Surokkha payment {status} (#DEP{dep_id})</b>\n"
+                        f"Your payment was {status} — no balance was credited. Please try again or contact {SUPPORT}."
+                    )
+                bot.send_message(dep["user_id"], u_text, reply_markup=main_menu_kb(dep["user_id"]), parse_mode="HTML")
+            except Exception:
+                pass
+        else:
+            # Still pending - remember the last check and wait for the
+            # next cycle.
+            try:
+                with db() as con:
+                    con.execute("UPDATE deposit_requests SET surokkha_last_checked=? WHERE id=?", (now.isoformat(), dep_id))
+                    con.commit()
+            except Exception:
+                pass
+
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("dep_method:"))
 def cb_dep_method(call):
@@ -2315,6 +3109,34 @@ def cb_dep_method(call):
             bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, binance_tx_step, b_uid, start_ms)
 
+    elif method == "surokkha":
+        rate, src = get_live_usdt_bdt_rate(force_refresh=True)
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(
+            sbtn(f"🃜 Surokkha bKash (Auto • 1$ = ৳{rate:.2f})", callback_data="dep_surokkha_method:bkash", style="success"),
+            sbtn(f"🃚 Surokkha Nagad (Auto • 1$ = ৳{rate:.2f})", callback_data="dep_surokkha_method:nagad", style="success"),
+            sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"),
+        )
+        if is_bn(uid):
+            text = (
+                "✪ <b>Surokkha Auto-Pay — bKash / Nagad</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
+                "পেমেন্ট পেজে গিয়ে Send Money করুন আর TrxID জমা দিন — ভেরিফাই অটো হবে, ব্যালেন্স নিজে নিজে যোগ হবে। ম্যানুয়াল অ্যাডমিন অ্যাপ্রুভালের দরকার নাই।\n\n"
+                "কোনটা দিয়ে পে করবেন?"
+            )
+        else:
+            text = (
+                "✪ <b>Surokkha Auto-Pay — bKash / Nagad</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n\n"
+                f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n"
+                "Pay on the payment page and submit the TrxID there — verification is automatic and your balance credits by itself. No manual admin approval needed.\n\n"
+                "Which one will you pay with?"
+            )
+        try:
+            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
     elif method in ("bkash", "nagad"):
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
         m_title = "bKash" if method == "bkash" else "Nagad"
@@ -2328,6 +3150,15 @@ def cb_dep_method(call):
             sbtn("$5", callback_data=f"dep_qamt:{method}:5", style="success"),
             sbtn("$10", callback_data=f"dep_qamt:{method}:10", style="success"),
         )
+        # Cent amounts + custom amount (2026-12-05: no $1 minimum in code —
+        # bd_deposit_usdt_step accepts any amount > 0 — but users only saw
+        # whole-dollar buttons, so add $0.10 / $0.20 / $0.50 + Custom).
+        kb.row(
+            sbtn("$0.10", callback_data=f"dep_qamt:{method}:0.1", style="success"),
+            sbtn("$0.20", callback_data=f"dep_qamt:{method}:0.2", style="success"),
+            sbtn("$0.50", callback_data=f"dep_qamt:{method}:0.5", style="success"),
+            sbtn("Custom Amount", callback_data=f"dep_custom:{method}", style="success"),
+        )
         kb.row(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
         if is_bn(uid):
             text = (
@@ -2336,7 +3167,8 @@ def cb_dep_method(call):
                 f"🃜 <b>আজকের মার্কেট USDT রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
                 f"ⓘ <i>({safe_html(src)})</i>\n\n"
                 "🃜 <b>আপনি কত ডলার ($) ডিপোজিট করতে চান?</b>\n"
-                "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>2</code>):"
+                "নিচের বাটন সিলেক্ট করুন অথবা সরাসরি সংখ্যা লিখে পাঠান (যেমন: <code>2</code>):\n"
+                "সেন্টও চলবে — <code>0.10</code>, <code>0.20</code>, <code>0.60</code>, <code>1.80</code> যেকোনো পরিমাণ লিখতে পারবেন, কোনো মিনিমাম নাই।"
             )
         else:
             text = (
@@ -2345,7 +3177,8 @@ def cb_dep_method(call):
                 f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
                 f"ⓘ <i>({safe_html(src)})</i>\n\n"
                 "𝐇𝐎𝐖 𝐌𝐀𝐍𝐘 𝐃𝐎𝐋𝐋𝐀𝐑𝐒 ($) 𝐃𝐎 𝐘𝐎𝐔 𝐖𝐀𝐍𝐓 𝐓𝐎 𝐃𝐄𝐏𝐎𝐒𝐈𝐓?\n"
-                "𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐎𝐑 𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐃𝐈𝐑𝐄𝐂𝐓𝐋𝐘 (𝐄.𝐆. 𝟐):"
+                "𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐁𝐔𝐓𝐓𝐎𝐍 𝐁𝐄𝐋𝐎𝐖 𝐎𝐑 𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐃𝐈𝐑𝐄𝐂𝐓𝐋𝐘 (𝐄.𝐆. 𝟐):\n"
+                "𝐂𝐄𝐍𝐓𝐒 𝐖𝐎𝐑𝐊 𝐓𝐎𝐎 — 𝟎.𝟏𝟎, 𝟎.𝟐𝟎, 𝟎.𝟔𝟎, 𝟏.𝟖𝟎, 𝐀𝐍𝐘 𝐀𝐌𝐎𝐔𝐍𝐓, 𝐍𝐎 𝐌𝐈𝐍𝐈𝐌𝐔𝐌."
             )
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
@@ -2458,6 +3291,39 @@ def cb_dep_qamt(call):
     rate, _ = get_live_usdt_bdt_rate(force_refresh=True)
     number = get_setting("bkash_number" if method == "bkash" else "nagad_number", "017XXXXXXXX")
     show_bd_send_money_instruction(call.message.chat.id, call.from_user.id, method, float(amt_s), rate, number, edit_msg_id=call.message.message_id)
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_custom:"))
+def cb_dep_custom(call):
+    # "Custom Amount" button (2026-12-05): prompts for any typed amount,
+    # e.g. 0.60 / 1.80 — the typed-amount step already accepts any > 0.
+    _, method = call.data.split(":")
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    rate, _ = get_live_usdt_bdt_rate(force_refresh=True)
+    number = get_setting("bkash_number" if method == "bkash" else "nagad_number", "017XXXXXXXX")
+    m_title = "bKash" if method == "bkash" else "Nagad"
+    uid = call.from_user.id
+    if is_bn(uid):
+        text = (
+            f"🃜 <b>{m_title} — নিজের পরিমাণ লিখুন</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"যেমন: <code>0.60</code> লিখলে <code>৳{0.60 * rate:.2f}</code> সেন্ড মানি করতে হবে।\n\n"
+            "ডলারের পরিমাণ লিখে পাঠান (যেমন: <code>0.60</code> বা <code>1.80</code>):"
+        )
+    else:
+        text = (
+            f"🃜 <b>{m_title} — 𝐄𝐍𝐓𝐄𝐑 𝐘𝐎𝐔𝐑 𝐎𝐖𝐍 𝐀𝐌𝐎𝐔𝐍𝐓</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n\n"
+            f"🃜 <b>𝐃𝐀𝐈𝐋𝐘 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n"
+            f"𝐄.𝐆. <code>0.60</code> = <code>৳{0.60 * rate:.2f}</code> 𝐓𝐎 𝐒𝐄𝐍𝐃.\n\n"
+            "𝐓𝐘𝐏𝐄 𝐓𝐇𝐄 𝐃𝐎𝐋𝐋𝐀𝐑 𝐀𝐌𝐎𝐔𝐍𝐓 (𝐄.𝐆. <code>0.60</code> 𝐎𝐑 <code>1.80</code>):"
+        )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(call.message.chat.id, bd_deposit_usdt_step, method, rate, number)
 
 def bd_deposit_usdt_step(message, method, rate, number):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
@@ -2634,7 +3500,7 @@ def _send_file_piece(chat_id, piece, caption):
         return False
 
 
-def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_id=None, reply_markup=None):
+def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_id=None, reply_markup=None, pid=None):
     """Send the order-delivered confirmation. `pieces` are stock pieces:
     text strings (legacy) or piece dicts {kind, content, file_id, ...}.
     Text pieces render inline (split >4096 chars, as before); file
@@ -2653,6 +3519,11 @@ def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_
     for p in file_pieces:
         deliv_lines.append(f"<code>{safe_html(_file_piece_label(p))}</code>")
     deliv_text = "\n".join(deliv_lines)
+    yop, extra = _delivery_extras(pid)
+    if yop:
+        deliv_text = yop + "\n" + deliv_text
+    if extra:
+        deliv_text = deliv_text + "\n\n" + safe_html(extra)
     full = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=deliv_text)
     if len(full) <= 4000:
         if edit_msg_id:
@@ -2664,7 +3535,8 @@ def _send_delivery_message(chat_id, user_id, code, title, qty, pieces, edit_msg_
             bot.send_message(chat_id, full, reply_markup=reply_markup, parse_mode="HTML")
     else:
         note = "✙ Delivery sent below in parts:" if not is_bn(user_id) else "✙ ডেলিভারি নিচে ভাগ করে পাঠানো হলো:"
-        head = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=note)
+        head_deliv = (yop + "\n" if yop else "") + note + (("\n\n" + safe_html(extra)) if extra else "")
+        head = t(user_id, "order_delivered", code=code, title=title, qty=qty, deliv=head_deliv)
         if edit_msg_id:
             try:
                 bot.edit_message_text(head, chat_id, edit_msg_id, reply_markup=reply_markup, parse_mode="HTML")
@@ -2699,6 +3571,209 @@ def cb_oos_alert(call):
     bot.answer_callback_query(call.id, t(call.from_user.id, "oos_alert"), show_alert=True)
 
 
+# ---- ADMIN PURCHASE REPORTS + STOCK-OUT ALERTS (2026-12-06) ----
+# Every completed purchase and every stock-out is reported to the admin
+# DM instantly. Muse-category deliveries also get the yopmail inbox link.
+_STOCK_OUT_ALERTED = set()
+
+def _is_muse_product(p) -> bool:
+    """True when the product lives in the Muse category (folder name or
+    full category path contains 'Muse'). Only these deliveries show the
+    yopmail inbox link."""
+    if not p:
+        return False
+    try:
+        folder = (p["folder_name"] or "") if "folder_name" in p.keys() else ""
+    except Exception:
+        folder = ""
+    path = ""
+    try:
+        path = product_path_str(p) or ""
+    except Exception:
+        path = ""
+    return ("muse" in folder.lower()) or ("muse" in path.lower())
+
+def _delivery_extras(pid):
+    """(yopmail_line, extra_text) for a delivery message. The yopmail
+    inbox link shows only for Muse-category products, ABOVE the
+    delivered Gmail/account; extra_text is the admin-set custom text
+    for this product (empty when not set)."""
+    p = get_product(pid) if pid else None
+    yop, extra = "", ""
+    if p:
+        if _is_muse_product(p):
+            yop = f"✉ <b>Inbox:</b> {YOPMAIL_URL}"
+        try:
+            extra = (p["extra_text"] or "") if "extra_text" in p.keys() else ""
+        except Exception:
+            extra = ""
+    return yop, (extra or "").strip()
+
+def _remaining_stock(pid, p=None):
+    p = p or get_product(pid)
+    if not p:
+        return 0
+    if is_shared_product(p):
+        return shared_remaining(pid, p)
+    api_pid = p["api_product_id"] if "api_product_id" in p.keys() else None
+    if api_pid:
+        try:
+            return int(p["stock_int"] or 0)
+        except Exception:
+            return 0
+    return count_unsold_stock(pid)
+
+def _admin_order_report(order_code, order_row_id, product_title, qty, total_price, buyer_id, buyer_name, buyer_username, remaining_stock, status_label, cost_per_unit=None, delivery_kind="Auto", header=None):
+    """Screenshot-style purchase report (Gemini AI Shop format, confirmed
+    by the owner 2026-12-06 from his screenshot: Order ID / Buyer /
+    User ID / Product / Quantity / Total Paid / Cost / Real profit /
+    Delivery Outcome). NO 'API balance after' line — this bot has no live
+    API balance (Pandora key empty). Profit = paid - cost; cost '—' when
+    the product has no cost set."""
+    name = safe_html(buyer_name or "—")
+    uname = f"@{safe_html(buyer_username)}" if buyer_username else "—"
+    num = f" (#{order_row_id})" if order_row_id else ""
+    head = header or f"⚡ <b>Wallet Balance Order — {safe_html(delivery_kind)} Delivery!</b>"
+    lines = [
+        head,
+        "",
+        f"✪ Order ID: <code>{safe_html(order_code)}{num}</code>",
+        f"✮ Buyer: {name} ({uname})",
+        f"✮ User ID: <code>{buyer_id}</code>",
+        f"✿ Product: {safe_html(clean_product_title(product_title))}",
+        f"✙ Quantity: {qty}x",
+        f"🃜 Total Paid: <code>${float(total_price or 0):.2f}</code> USDT (Wallet)",
+    ]
+    if cost_per_unit is not None:
+        total_cost = float(cost_per_unit) * int(qty or 1)
+        profit = float(total_price or 0) - total_cost
+        lines.append(f"⛃ Cost Charged: <code>${total_cost:.2f}</code>")
+        lines.append(f"✮ Real profit: <code>{'+' if profit >= 0 else '-'}${abs(profit):.2f}</code>")
+    else:
+        lines.append("⛃ Cost Charged: —")
+        lines.append("✮ Real profit: — (cost not set)")
+    lines.append(f"✪ Delivery Outcome: <b>{safe_html(status_label)}</b>")
+    lines.append(f"✙ Remaining stock: <code>{remaining_stock}</code>")
+    return "\n".join(lines)
+
+
+def notify_admin_purchase(order_code, product_title, qty, total_price, buyer_id, buyer_name, buyer_username, remaining_stock, status_label, order_row_id=None, cost_per_unit=None, delivery_kind="Auto"):
+    """Instant purchase report to the admin DM (every AUTO + API + MANUAL delivery)."""
+    try:
+        bot.send_message(
+            ADMIN_ID,
+            _admin_order_report(order_code, order_row_id, product_title, qty, total_price, buyer_id, buyer_name, buyer_username, remaining_stock, status_label, cost_per_unit, delivery_kind),
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        log.warning(f"admin purchase report failed: {e}")
+
+def notify_stock_out(pid):
+    """One-shot stock-out alert to the admin DM (fires once per sell-out;
+    resets when stock is added again)."""
+    try:
+        if pid in _STOCK_OUT_ALERTED:
+            return
+        p = get_product(pid)
+        if not p or _remaining_stock(pid, p) > 0:
+            return
+        _STOCK_OUT_ALERTED.add(pid)
+        bot.send_message(
+            ADMIN_ID,
+            f"⚠ <b>STOCK OUT:</b> {safe_html(clean_product_title(p['title']))}\n"
+            f"✙ Remaining stock: <code>0</code>\n"
+            f"✿ Add stock from /admin → Products → Stock Manager.",
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        log.warning(f"stock-out alert failed: {e}")
+
+def clear_stock_out_alert(pid):
+    _STOCK_OUT_ALERTED.discard(pid)
+
+
+# ---------------- Referral ($0.60 on first purchase) ----------------
+def referral_link_for(user_id: int) -> str:
+    """Invite link for a user: t.me/<bot>?start=ref_<user_id>.
+    The code IS the referrer's Telegram id — stable, unique, no extra
+    column needed. Falls back to ZENBIO_PRO_AI before /start resolves it."""
+    uname = BOT_USERNAME or "ZENBIO_PRO_AI"
+    return f"https://t.me/{uname}?start=ref_{user_id}"
+
+
+def record_referral_join(referrer_id: int, referred_id: int):
+    """Record a join via a referral link (once per referred user).
+    Returns True when a new referral row was created."""
+    if not referrer_id or not referred_id or referrer_id == referred_id:
+        return False
+    try:
+        with db() as con:
+            row = con.execute("SELECT 1 FROM users WHERE user_id=?", (referrer_id,)).fetchone()
+            if not row:
+                return False  # referrer must be a real bot user
+            cur = con.execute(
+                "INSERT OR IGNORE INTO referrals(referrer_id, referred_id, code, status) VALUES(?,?,?, 'joined')",
+                (referrer_id, referred_id, f"ref_{referrer_id}"),
+            )
+            con.commit()
+            if cur.rowcount:
+                supabase_sync_row_by_pk("referrals", "referred_id", referred_id)
+                return True
+    except Exception as e:
+        log.warning(f"record_referral_join failed: {e}")
+    return False
+
+
+def referral_stats(user_id: int):
+    """(joined, bought, earned_usd) for one referrer."""
+    try:
+        with db() as con:
+            joined = con.execute("SELECT COUNT(*) c FROM referrals WHERE referrer_id=?", (user_id,)).fetchone()["c"]
+            bought = con.execute("SELECT COUNT(*) c FROM referrals WHERE referrer_id=? AND status='purchased'", (user_id,)).fetchone()["c"]
+            earned = con.execute("SELECT COALESCE(SUM(reward_amount),0) e FROM referrals WHERE referrer_id=? AND reward_paid=1", (user_id,)).fetchone()["e"]
+        return int(joined or 0), int(bought or 0), float(earned or 0)
+    except Exception:
+        return 0, 0, 0.0
+
+
+def maybe_pay_referral_reward(buyer_id: int, order_code: str):
+    """Pay $0.60 to the referrer when this is the buyer's FIRST completed
+    order. Called at every delivery completion (AUTO / API / MANUAL-verify).
+    One payout per referred user, ever."""
+    try:
+        with db() as con:
+            ref = con.execute(
+                "SELECT * FROM referrals WHERE referred_id=? AND reward_paid=0", (buyer_id,)
+            ).fetchone()
+            if not ref:
+                return
+            done = con.execute(
+                "SELECT COUNT(*) c FROM orders WHERE user_id=? AND status='approved_ready'", (buyer_id,)
+            ).fetchone()["c"]
+            if int(done or 0) != 1:
+                return  # not the first completed order — no reward
+            referrer_id = int(ref["referrer_id"])
+            con.execute(
+                "UPDATE referrals SET status='purchased', reward_paid=1, reward_amount=?, order_code=?, purchased_at=datetime('now') WHERE referred_id=?",
+                (REFERRAL_REWARD, order_code, buyer_id),
+            )
+            con.commit()
+        new_bal = add_user_balance(referrer_id, REFERRAL_REWARD)
+        supabase_sync_row_by_pk("referrals", "referred_id", buyer_id)
+        try:
+            bot.send_message(
+                referrer_id,
+                f"✿ <b>You earned ${REFERRAL_REWARD:.2f} from a referral!</b>\n"
+                f"✮ Referred user <code>{buyer_id}</code> made their first purchase (<code>{safe_html(order_code)}</code>).\n"
+                f"🃜 Your balance is now <code>${new_bal:.2f}</code>.",
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            log.warning(f"referral reward DM failed: {e}")
+    except Exception as e:
+        log.warning(f"maybe_pay_referral_reward failed: {e}")
+
+
 @bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("buy_bal:"))
 def cb_buy_bal(call):
     if not require_verified_call(call):
@@ -2726,6 +3801,10 @@ def cb_buy_bal(call):
         if stk < qty:
             bot.answer_callback_query(call.id, t(uid, "oos_alert"))
             return render_product_page(call.message.chat.id, uid, pid, qty=qty, edit_msg_id=call.message.message_id)
+    elif is_shared_product(p):
+        if shared_remaining(pid, p) < qty:
+            bot.answer_callback_query(call.id, t(uid, "oos_alert"))
+            return render_product_page(call.message.chat.id, uid, pid, qty=qty, edit_msg_id=call.message.message_id)
     else:
         if count_unsold_stock(pid) < qty:
             bot.answer_callback_query(call.id, t(uid, "oos_alert"))
@@ -2749,18 +3828,26 @@ def cb_buy_bal(call):
 
     # Payment method: manual products go Pending for admin delivery.
     status = "manual_pending" if dtype == "manual" else "pending_approval"
+    # Cost snapshot (per-unit cost at purchase time) + buyer username,
+    # so the admin panel can compute profit without a live product lookup.
+    cost_snapshot = None
+    try:
+        cost_snapshot = float(p["cost_price"]) if ("cost_price" in p.keys() and p["cost_price"] is not None) else None
+    except Exception:
+        cost_snapshot = None
+    buyer_username = call.from_user.username or ""
     order_code = f"ORD-{uuid.uuid4().hex[:6].upper()}"
     with db() as con:
         cur = con.execute(
             """INSERT INTO orders(
                 order_code, user_id, product_id, api_product_id, api_variant_id,
                 product_title, quantity, price, api_unit_price, payment_method,
-                screenshot_file, payment_note, status
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                screenshot_file, payment_note, status, cost_price, buyer_username
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 order_code, uid, pid, api_pid, None,
                 p["title"], qty, total_price, None, "Wallet Balance",
-                None, "Instant Wallet Purchase", status,
+                None, "Instant Wallet Purchase", status, cost_snapshot, buyer_username,
             ),
         )
         oid = cur.lastrowid
@@ -2778,14 +3865,13 @@ def cb_buy_bal(call):
         try:
             bot.send_message(
                 ADMIN_ID,
-                f"✮ <b>New Manual Order {order_code}</b>\n"
-                f"✿ {safe_html(clean_product_title(p['title']))} x{qty}\n"
-                f"🃜 Paid: <code>${total_price:.2f}</code>\n"
-                f"✮ Buyer: {safe_html(call.from_user.first_name)} (<code>{uid}</code>)",
+                _admin_order_report(order_code, oid, p["title"], qty, total_price, uid, call.from_user.first_name, call.from_user.username, "—", "pending", cost_snapshot, "Manual", header="⚡ <b>New Manual Order — Pending Delivery!</b>"),
                 reply_markup=adm_kb, parse_mode="HTML",
             )
         except Exception:
             pass
+        supabase_sync_row_by_pk("orders", "id", oid)
+        log_stock_event(pid, "manual_pending", qty, order_code)
         return bot.edit_message_text(
             t(uid, "manual_wait", code=order_code),
             call.message.chat.id, call.message.message_id, parse_mode="HTML",
@@ -2807,13 +3893,20 @@ def cb_buy_bal(call):
                         con.commit()
             except Exception:
                 pass
+            supabase_sync_row_by_pk("orders", "id", oid)
+            log_stock_event(pid, "purchase", qty, order_code, _remaining_stock(pid))
+            notify_stock_out(pid)
+            notify_admin_purchase(order_code, p["title"], qty, total_price, uid, call.from_user.first_name, call.from_user.username, _remaining_stock(pid), "delivered", order_row_id=oid, cost_per_unit=cost_snapshot, delivery_kind="API")
+            maybe_pay_referral_reward(uid, order_code)
+            yop, extra = _delivery_extras(pid)
+            show_deliv = (yop + "\n" if yop else "") + deliv_text + (("\n\n" + safe_html(extra)) if extra else "")
             u_kb = types.InlineKeyboardMarkup(row_width=1)
             u_kb.add(
                 sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
                 sbtn(t(uid, "btn_shop"), callback_data="shop_folders", style="success"),
             )
             return bot.edit_message_text(
-                t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=deliv_text),
+                t(uid, "order_delivered", code=order_code, title=safe_html(clean_product_title(p["title"])), qty=qty, deliv=show_deliv),
                 call.message.chat.id, call.message.message_id, reply_markup=u_kb, parse_mode="HTML",
             )
         # API failed -> full refund
@@ -2827,22 +3920,59 @@ def cb_buy_bal(call):
         return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
 
     # --- AUTO local product: deliver unsold pieces instantly.
-    pieces = pop_stock_pieces(pid, qty)
-    if pieces is None:
-        # Stock ran out after the check: full refund.
-        try:
-            add_user_balance(uid, total_price)
-        except Exception:
-            pass
-        with db() as con:
-            con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
-            con.commit()
-        return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    #     SHARED products deliver the SAME stored file — the file row is
+    #     never marked sold; shared_left drops by qty instead. A failed
+    #     decrement (sold out after the check) refunds in full, like a
+    #     failed pop, and the buyer is never charged.
+    if is_shared_product(p):
+        if not shared_decrement(pid, qty):
+            try:
+                add_user_balance(uid, total_price)
+            except Exception:
+                pass
+            with db() as con:
+                con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
+                con.commit()
+            return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+        _piece = get_shared_piece(pid)
+        if not _piece:
+            # Shared file row missing (should not happen): give the
+            # decrement back and refund in full.
+            shared_add_back(pid, qty)
+            try:
+                add_user_balance(uid, total_price)
+            except Exception:
+                pass
+            with db() as con:
+                con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
+                con.commit()
+            return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+        pieces = [_piece] * qty
+        remaining = shared_remaining(pid)
+        kind = "Shared"
+    else:
+        pieces = pop_stock_pieces(pid, qty)
+        if pieces is None:
+            # Stock ran out after the check: full refund.
+            try:
+                add_user_balance(uid, total_price)
+            except Exception:
+                pass
+            with db() as con:
+                con.execute("UPDATE orders SET status='rejected', delivery_data=NULL, updated_at=datetime('now') WHERE id=?", (oid,))
+                con.commit()
+            return bot.edit_message_text(t(uid, "error_buy"), call.message.chat.id, call.message.message_id, parse_mode="HTML")
+        remaining = count_unsold_stock(pid)
+        kind = "Auto"
 
     deliv_text = "\n".join(f"<code>{safe_html(_piece_label(piece))}</code>" for piece in pieces)
     with db() as con:
         con.execute("UPDATE orders SET status='approved_ready', delivery_data=?, updated_at=datetime('now') WHERE id=?", (deliv_text, oid))
         con.commit()
+    supabase_sync_row_by_pk("orders", "id", oid)
+    log_stock_event(pid, "purchase", qty, order_code, remaining)
+    notify_admin_purchase(order_code, p["title"], qty, total_price, uid, call.from_user.first_name, call.from_user.username, remaining, "delivered", order_row_id=oid, cost_per_unit=cost_snapshot, delivery_kind=kind)
+    maybe_pay_referral_reward(uid, order_code)
     u_kb = types.InlineKeyboardMarkup(row_width=1)
     u_kb.add(
         sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
@@ -2852,7 +3982,7 @@ def cb_buy_bal(call):
     return _send_delivery_message(
         call.message.chat.id, uid, order_code,
         safe_html(clean_product_title(p["title"])), qty, pieces,
-        edit_msg_id=call.message.message_id, reply_markup=u_kb,
+        edit_msg_id=call.message.message_id, reply_markup=u_kb, pid=pid,
     )
 
 
@@ -2910,7 +4040,16 @@ def cb_my_ord_detail(call):
         sbtn(t(uid, "ask_admin"), callback_data=f"msg_ord:{o['id']}", style="success"),
         sbtn(t(uid, "btn_orders"), callback_data="orders", style="success"),
     )
-    deliv_section = f"\n\n✮ <b>Credentials:</b>\n━━━━━━━━━━━━━━━━━━━━\n{o['delivery_data']}" if o["delivery_data"] else ""
+    yop, extra = _delivery_extras(o["product_id"])
+    if o["delivery_data"]:
+        deliv_section = "\n\n✮ <b>Credentials:</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        if yop:
+            deliv_section += yop + "\n"
+        deliv_section += o["delivery_data"]
+        if extra:
+            deliv_section += "\n\n" + safe_html(extra)
+    else:
+        deliv_section = "" ""
     text = (
         f"⚝ <b>Order — {o['order_code']}</b>\n━━━━━━━━━━━━━━━━━━━━\n"
         f"✿ <b>Product:</b> {safe_html(clean_product_title(o['product_title']))} (x{o['quantity'] or 1})\n"
@@ -2954,7 +4093,7 @@ def cb_live_chat(call):
     elif call.data.startswith("msg_ord:"):
         o = get_order(int(call.data.split(":")[1]))
         if o:
-            ctx = f"Order {o['order_code']}"
+            ctx = f"Order Support: {o['order_code']} ({clean_product_title(o['product_title'])})"
     start_user_live_chat(call.message.chat.id, call.from_user.id, ctx, edit_msg_id=call.message.message_id)
 
 @bot.callback_query_handler(func=lambda c: c.data == "end_live_chat")
@@ -2989,10 +4128,18 @@ def live_chat_user_step(message):
 
     adm_kb = types.InlineKeyboardMarkup(row_width=1)
     adm_kb.add(sbtn(f"✮𓏲ּ𝄢 Reply to {message.from_user.first_name or 'User'}", style="success", callback_data=f"adm_msg_u:{message.from_user.id}"))
-    header = f"✮𓏲ּ𝄢 <b>Live Chat</b> ({safe_html(ctx)})\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)"
+    uname = f"@{safe_html(message.from_user.username)}" if message.from_user.username else "—"
+    header = (
+        f"✉ <b>New Message from User!</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"✮ Name: {safe_html(message.from_user.first_name)} ({uname})\n"
+        f"✮ User ID: <code>{message.from_user.id}</code>\n"
+        f"✿ Context: {safe_html(ctx)}\n"
+        f"━━━━━━━━━━━━━━━━━━━━"
+    )
     try:
-        bot.send_message(ADMIN_ID, header)
-        bot.copy_message(ADMIN_ID, message.chat.id, message.message_id, reply_markup=adm_kb)
+        bot.send_message(ADMIN_ID, header, reply_markup=adm_kb)
+        bot.copy_message(ADMIN_ID, message.chat.id, message.message_id)
         bot.reply_to(message, t(message.from_user.id, "live_chat_sent"))
     except Exception as e:
         bot.reply_to(message, f"𓏴 Failed: {e}")
@@ -3173,10 +4320,18 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
         return
     unsold = count_unsold_stock(pid)
     dtype = p["delivery_type"] or "auto"
+    shared_line = ""
+    if is_shared_product(p):
+        _sp = get_shared_piece(pid)
+        shared_line = (
+            f"Shared file: <code>{safe_html((_sp or {}).get('file_name') or '—')}</code> | "
+            f"Shared × <code>{int(p['shared_total'] or 0)}</code>, <code>{shared_remaining(pid, p)}</code> left\n"
+        )
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn("✙ Add One Piece", style="success", callback_data=f"adm:stock_add1:{pid}"),
         sbtn("✙ Bulk Add (one line = one piece)", callback_data=f"adm:stock_bulk:{pid}", style="success"),
+        sbtn("✙ Shared File — one file, many buyers", callback_data=f"adm:stock_shared:{pid}", style="success"),
         sbtn("✿ View Pieces", callback_data=f"adm:stock_list:{pid}", style="success"),
         sbtn("⚝ Set Stock Count (API products)", callback_data=f"adm:estock:{pid}", style="success"),
         sbtn("Back to Product", callback_data=f"adm:edit:{pid}", style="success"),
@@ -3184,7 +4339,8 @@ def show_stock_mgr(chat_id, pid, msg_id=None):
     txt = (
         f"✙𓏴 <b>Stock Manager — {safe_html(clean_product_title(p['title']))}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"Type: <code>{dtype.upper()}</code> | Unsold pieces: <code>{unsold}</code> | stock_int: <code>{p['stock_int']}</code>\n\n"
+        f"Type: <code>{dtype.upper()}</code> | Unsold pieces: <code>{unsold}</code> | stock_int: <code>{p['stock_int']}</code>\n"
+        f"{shared_line}\n"
         "One piece = one text block (link + Gmail + password together is ONE piece).\n"
         "Send several messages / .txt files for one piece — they join into one.\n"
         "Any file (APK, ZIP, PDF, photo, video) is one file piece.\n"
@@ -3302,6 +4458,75 @@ def stock_bulk_step(message, pid, token=None):
     note = "".join(_file_size_note(p) for p in pieces if _piece_is_file(p))
     bot.reply_to(message, f"✙ {len(pieces)} pieces queued (<code>{total}</code> total). Send more, or /done to save.{note}", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, stock_bulk_step, pid, token)
+def stock_shared_step(message, pid, token=None):
+    """Shared-file stock: the admin sends ONE file of ANY type — .txt,
+    .apk, .html, .zip, tools, photo, video. The file ITSELF is the
+    product: a .txt is kept as the file here, its text is NOT unpacked
+    into pieces. After the file, the bot asks how many buyers it sells
+    to (1 / 10 / 100 / 1000 / custom). Cancel discards it."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        _SHARED_PENDING.pop(pid, None)
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    if not (message.document or message.photo or message.video):
+        bot.reply_to(message, "✄ Send ONE file — .txt, .apk, .html, .zip, tools, anything — or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_shared_step, pid, token)
+    piece, _err = _file_piece_from_message(message, as_file=True)
+    if piece is None:
+        bot.reply_to(message, "✄ Could not read that file — try again, or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, stock_shared_step, pid, token)
+    _SHARED_PENDING[pid] = piece
+    # The quantity choice comes back as a callback, not a message — the
+    # flow token is done here so a late message cannot resume this step.
+    _flow_end()
+    kb = types.InlineKeyboardMarkup(row_width=4)
+    kb.row(
+        sbtn("1", callback_data=f"adm:shared_qty:{pid}:1", style="success"),
+        sbtn("10", callback_data=f"adm:shared_qty:{pid}:10", style="success"),
+        sbtn("100", callback_data=f"adm:shared_qty:{pid}:100", style="success"),
+        sbtn("1000", callback_data=f"adm:shared_qty:{pid}:1000", style="success"),
+    )
+    kb.add(sbtn("✙ Custom number…", callback_data=f"adm:shared_qty_custom:{pid}", style="success"))
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+    note = _file_size_note(piece)
+    bot.reply_to(
+        message,
+        f"✙ Shared file: <code>{safe_html(piece.get('file_name') or 'file')}</code>"
+        + (f" ({_fmt_file_size(piece.get('file_size'))})" if piece.get("file_size") else "")
+        + "\n\nHow many buyers should this file sell to? The SAME file goes to each buyer; at 0 it is sold out."
+        + (note or ""),
+        reply_markup=kb, parse_mode="HTML",
+    )
+
+
+def shared_qty_custom_step(message, pid, token=None):
+    """Custom buyer count for a pending shared file (Stock Manager flow)."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("stock_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        _SHARED_PENDING.pop(pid, None)
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    try:
+        n = int((message.text or "").strip())
+        if n < 1:
+            raise ValueError
+    except Exception:
+        bot.reply_to(message, "✄ Send a whole number (1 or more), or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, shared_qty_custom_step, pid, token)
+    _flow_end()
+    piece = _SHARED_PENDING.pop(pid, None)
+    if not piece:
+        return bot.reply_to(message, "✄ Shared file session expired — start again from Stock Manager.")
+    if not set_shared_file(pid, piece, n):
+        return bot.reply_to(message, "✄ Could not set the shared file — this product has per-piece stock. Sell or delete it first.")
+    announce_product(pid, added=n)
+    bot.reply_to(message, f"✙ Shared file set: <code>{safe_html(piece.get('file_name') or 'file')}</code> — sells to <code>{n}</code> buyers.")
+    return show_stock_mgr(message.chat.id, pid)
+
+
 def manual_deliver_draft_step(message, oid, token=None):
     """Manual delivery: admin types the delivery OR attaches a file
     (document / photo / video); it is held as a draft for Verify. A
@@ -3438,10 +4663,16 @@ def cb_manual_verify_flow(call):
                 o["user_id"], o["user_id"], o["order_code"],
                 safe_html(clean_product_title(o["product_title"])),
                 int(o["quantity"] or 1), [piece] if piece else [content],
-                reply_markup=main_menu_kb(o["user_id"]),
+                reply_markup=main_menu_kb(o["user_id"]), pid=pid,
             )
         except Exception:
             pass
+        supabase_sync_row_by_pk("orders", "id", oid)
+        log_stock_event(pid, "purchase", int(o["quantity"] or 1), o["order_code"], count_unsold_stock(pid))
+        _bun = o["buyer_username"] if "buyer_username" in o.keys() else None
+        _mcost = float(o["cost_price"]) if ("cost_price" in o.keys() and o["cost_price"] is not None) else None
+        notify_admin_purchase(o["order_code"], o["product_title"], int(o["quantity"] or 1), float(o["price"] or 0), o["user_id"], None, _bun, count_unsold_stock(pid), "delivered", order_row_id=oid, cost_per_unit=_mcost, delivery_kind="Manual")
+        maybe_pay_referral_reward(o["user_id"], o["order_code"])
         bot.edit_message_text(
             f"✪ Order <code>{o['order_code']}</code> delivered to the buyer.",
             call.message.chat.id, call.message.message_id, parse_mode="HTML",
@@ -3456,7 +4687,7 @@ def cb_manual_verify_flow(call):
 
 @bot.callback_query_handler(func=lambda c: c.data and (
     c.data.startswith("adm:stock_") or c.data.startswith("adm:addtype:")
-    or c.data.startswith("adm:addstock:")
+    or c.data.startswith("adm:addstock:") or c.data.startswith("adm:shared_")
 ))
 def cb_stock_mgr(call):
     """Stock manager + add-product type picker (admin only)."""
@@ -3484,12 +4715,14 @@ def cb_stock_mgr(call):
             kb.add(
                 sbtn("✙ One Piece — long text + link (multi-message)", style="success", callback_data="adm:addstock:one"),
                 sbtn("✙ Bulk Pieces — one line = one piece", style="success", callback_data="adm:addstock:bulk"),
+                sbtn("✙ Shared — one file, many buyers", style="success", callback_data="adm:addstock:shared"),
                 sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"),
             )
             bot.edit_message_text(
-                "✙ <b>ধাপ ৪/৫ (AUTO):</b> স্টক কিভাবে দিবেন?\n\n"
+                "✙ <b>ধাপ ৬/৬ (AUTO):</b> স্টক কিভাবে দিবেন?\n\n"
                 "<b>ONE PIECE</b> — একটা লম্বা পিস (টেক্সট + লিঙ্ক), কয়েকটা মেসেজে বা .txt ফাইলে পাঠাতে পারবেন — সব মিলে ONE PIECE হবে\n"
-                "<b>BULK</b> — অনেক পিস একবারে, প্রতি লাইনে একটা পিস",
+                "<b>BULK</b> — অনেক পিস একবারে, প্রতি লাইনে একটা পিস\n"
+                "<b>SHARED</b> — একটা ফাইল (APK/.txt/.html/.zip), অনেক জনের কাছে সেল হবে — ফাইলটাই প্রোডাক্ট",
                 call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML",
             )
             return
@@ -3511,6 +4744,17 @@ def cb_stock_mgr(call):
             if not _flow_ok("addprod", sess.get("flow_token")):
                 return
             return _addprod_stock_finish(call.message.chat.id, sess)
+        if data.startswith("adm:addstock:shared_qty:"):
+            bot.answer_callback_query(call.id)
+            sess["shared_total"] = max(1, int(data.split(":")[3]))
+            set_user_session(ADMIN_ID, "addprod", sess)
+            if not _flow_ok("addprod", sess.get("flow_token")):
+                return
+            return _addprod_stock_finish(call.message.chat.id, sess)
+        if data == "adm:addstock:shared_qty_custom":
+            bot.answer_callback_query(call.id)
+            bot.send_message(call.message.chat.id, "✙ How many buyers? Send a number (e.g. 250), or /cancel:", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(call.message.chat.id, addprod_step_shared_qty, sess)
         mode = data.split(":")[2]
         sess["stock_mode"] = mode
         sess["pieces"] = []
@@ -3521,11 +4765,18 @@ def cb_stock_mgr(call):
         kb.add(sbtn("✙ Done", style="success", callback_data="adm:addstock:done"))
         kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
         if mode == "one":
-            prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — ONE PIECE):</b> পিসটা পাঠান — টেক্সট, লিঙ্ক, Gmail, পাসওয়ার্ড একসাথে। "
+            prompt = ("✙ <b>ধাপ ৬/৬ (AUTO — ONE PIECE):</b> পিসটা পাঠান — টেক্সট, লিঙ্ক, Gmail, পাসওয়ার্ড একসাথে। "
                       "লম্বা হলে কয়েকটা মেসেজে, .txt ফাইলে বা যেকোনো ফাইলে (APK, ZIP, ছবি, ভিডিও) পাঠাতে পারবেন, সব মিলে ONE PIECE হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:")
             handler = addprod_step_stock_one
+        elif mode == "shared":
+            # SHARED has no Done step — the file leads to a quantity
+            # choice (1 / 10 / 100 / 1000 / custom) instead.
+            kb = types.InlineKeyboardMarkup()
+            kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+            prompt = ("✙ <b>ধাপ ৬/৬ (AUTO — SHARED):</b> ONE FILE পাঠান — .txt, .apk, .html, .zip, tools, যেকোনো ফাইল। FILE-টাই প্রোডাক্ট হবে (.txt-এর ভেতরের টেক্সট খোলা হবে না)। তারপর কতজনের কাছে সেল হবে সেটা জিজ্ঞেস করবো।")
+            handler = addprod_step_stock_shared
         else:
-            prompt = ("✙ <b>ধাপ ৪/৫ (AUTO — BULK):</b> স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। "
+            prompt = ("✙ <b>ধাপ ৬/৬ (AUTO — BULK):</b> স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, কয়েকটা মেসেজ/ফাইল একসাথে হবে। "
                       "শেষ হলে Done চাপুন বা <code>/done</code> লিখুন (স্টক না থাকলে <code>skip</code> লিখুন)। যেকোনো ফাইল (APK, ZIP, ছবি, ভিডিও) পাঠালে একটা ফাইল = একটা পিস হবে:")
             handler = addprod_step_stock_bulk
         bot.send_message(call.message.chat.id, prompt, reply_markup=kb, parse_mode="HTML")
@@ -3557,6 +4808,10 @@ def cb_stock_mgr(call):
         _announce_pending_stock(pid)
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
+        _p = get_product(pid)
+        if _p and is_shared_product(_p):
+            bot.answer_callback_query(call.id, "Shared product — per-piece stock does not apply here.")
+            return
         bot.answer_callback_query(call.id)
         _draft_clear(pid)
         kb = types.InlineKeyboardMarkup()
@@ -3566,6 +4821,10 @@ def cb_stock_mgr(call):
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_add1_step, pid, _tok)
     if data.startswith("adm:stock_bulk:"):
+        _p = get_product(pid)
+        if _p and is_shared_product(_p):
+            bot.answer_callback_query(call.id, "Shared product — per-piece stock does not apply here.")
+            return
         bot.answer_callback_query(call.id)
         _STOCK_BULK_PENDING[pid] = []
         kb = types.InlineKeyboardMarkup()
@@ -3574,6 +4833,38 @@ def cb_stock_mgr(call):
         bot.send_message(call.message.chat.id, "✙ স্টক পিসগুলো পাঠান — <b>প্রতি লাইনে একটা পিস</b>। .txt ফাইলও পাঠাতে পারবেন, আর যেকোনো ফাইল (APK, ZIP, ছবি, ভিডিও) পাঠালে একটা ফাইল = একটা পিস হবে। কয়েকটা মেসেজ/ফাইল একসাথে হবে। শেষ হলে Done চাপুন বা <code>/done</code> লিখুন:", reply_markup=kb, parse_mode="HTML")
         _tok = _flow_begin("stock_flow", {"pid": pid})
         return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_bulk_step, pid, _tok)
+    if data.startswith("adm:stock_shared:"):
+        _p = get_product(pid)
+        if _p and is_shared_product(_p):
+            bot.answer_callback_query(call.id, "Already a shared product.")
+            return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
+        if count_unsold_stock(pid) > 0:
+            bot.answer_callback_query(call.id, "This product has per-piece stock — a product is either per-piece or shared.")
+            return
+        bot.answer_callback_query(call.id)
+        kb = types.InlineKeyboardMarkup()
+        kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+        bot.send_message(call.message.chat.id, "✙ ONE FILE পাঠান — .txt, .apk, .html, .zip, tools, ছবি, ভিডিও — যেকোনো ফাইল। FILE-টাই প্রোডাক্ট হবে (.txt-এর ভেতরের টেক্সট খোলা হবে না, ফাইলটাই যাবে)। তারপর কতজনের কাছে সেল হবে সেটা জিজ্ঞেস করবো:", reply_markup=kb, parse_mode="HTML")
+        _tok = _flow_begin("stock_flow", {"pid": pid})
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, stock_shared_step, pid, _tok)
+    if data.startswith("adm:shared_qty_custom:"):
+        bot.answer_callback_query(call.id)
+        if pid not in _SHARED_PENDING:
+            return bot.send_message(call.message.chat.id, "✄ Shared file session expired — start again from Stock Manager.")
+        bot.send_message(call.message.chat.id, "✙ How many buyers? Send a number (e.g. 250), or /cancel:", reply_markup=_cancel_kb())
+        _tok = _flow_begin("stock_flow", {"pid": pid})
+        return bot.register_next_step_handler_by_chat_id(call.message.chat.id, shared_qty_custom_step, pid, _tok)
+    if data.startswith("adm:shared_qty:"):
+        bot.answer_callback_query(call.id)
+        n = max(1, int(data.split(":")[3]))
+        piece = _SHARED_PENDING.pop(pid, None)
+        if not piece:
+            return bot.send_message(call.message.chat.id, "✄ Shared file session expired — start again from Stock Manager.")
+        if not set_shared_file(pid, piece, n):
+            return bot.send_message(call.message.chat.id, "✄ Could not set the shared file — this product has per-piece stock. Sell or delete it first.")
+        announce_product(pid, added=n)
+        bot.send_message(call.message.chat.id, f"✙ Shared file set: <code>{safe_html(piece.get('file_name') or 'file')}</code> — sells to <code>{n}</code> buyers.")
+        return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_list:"):
         with db() as con:
             rows = con.execute(
@@ -3709,6 +5000,7 @@ def cb_admin(call):
         _STOCK_DRAFTS.clear()
         _STOCK_BULK_PENDING.clear()
         _FILE_DRAFTS.clear()
+        _SHARED_PENDING.clear()
         try:
             bot.edit_message_text("𓏴 Cancelled.", call.message.chat.id, call.message.message_id, reply_markup=admin_kb())
         except Exception:
@@ -4006,14 +5298,19 @@ def cb_admin(call):
         if not p:
             return
         pr_val = float(p["price"]) if p["price"] is not None else 0.0
+        cost_v = float(p["cost_price"]) if ("cost_price" in p.keys() and p["cost_price"] is not None) else None
+        cost_s = f'${cost_v:.2f}' if cost_v is not None else 'N/A'
         stk = int(p["stock_int"]) if p["stock_int"] is not None else 1
         is_home = bool(p["is_home"] == 1)
         dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
+        shared_s = f" | Shared × <code>{int(p['shared_total'] or 0)}</code>" if is_shared_product(p) else ""
         kb = types.InlineKeyboardMarkup(row_width=2)
         kb.row(sbtn("✿ Move Inside Folder" if is_home else "✿ Put on Home", callback_data=f"adm:toggle_home:{pid}", style="success"))
         kb.row(make_stock_button("✮ Broadcast Product + [BUY NOW]", stk > 0, callback_data=f"adm:bcast_prod:{pid}"))
         kb.add(
             sbtn("🃜 Edit Price", callback_data=f"adm:eprice:{pid}", style="success"),
+            sbtn("🃜 Edit Cost", callback_data=f"adm:ecost:{pid}", style="success"),
+            sbtn("✄ Edit Extra Text", callback_data=f"adm:etext:{pid}", style="success"),
             sbtn("✮ Reset Global Markup", callback_data=f"adm:reset_mk:{pid}", style="success"),
             sbtn("✄ Edit Title", callback_data=f"adm:etitle:{pid}", style="success"),
             sbtn("✄ Edit বিবরণ (Desc)", callback_data=f"adm:einfo:{pid}", style="success"),
@@ -4028,7 +5325,7 @@ def cb_admin(call):
         kb.add(sbtn(f"Type: {dtype.upper()} — Tap to Switch", callback_data=f"adm:toggle_type:{pid}", style="success"))
         bot.edit_message_text(
             f"✿ <b>{safe_html(clean_product_title(p['title']))}</b>\n"
-            f"🃜 Price: <code>${pr_val:.2f}</code> | ✙ Stock: <code>{stk}</code> | Type: <code>{dtype.upper()}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
+            f"🃜 Price: <code>${pr_val:.2f}</code> | Cost: <code>{cost_s}</code> | ✙ Stock: <code>{stk}</code>{shared_s} | Type: <code>{dtype.upper()}</code> | API ID: <code>{safe_html(p['api_product_id'] or 'Manual')}</code>\n"
             f"✿ Path: <code>{safe_html(product_path_str(p))}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n{clean_product_info(p['info_text'])[:600]}",
             call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML"
@@ -4089,6 +5386,18 @@ def cb_admin(call):
         _tok = _flow_begin("edit_flow", {"pid": pid, "field": "price"})
         bot.edit_message_text("🃜 Send new Price (USDT):", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_price_step(m, pid, _t))
+
+    elif action.startswith("ecost:"):
+        pid = int(action.split(":")[1])
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "cost"})
+        bot.edit_message_text("🃜 Send new Cost price (USDT, 0 = none):", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_cost_step(m, pid, _t))
+
+    elif action.startswith("etext:"):
+        pid = int(action.split(":")[1])
+        _tok = _flow_begin("edit_flow", {"pid": pid, "field": "extra_text"})
+        bot.edit_message_text("✄ Send the extra text for this product (shown in its delivery message). Send /clear to remove it:", call.message.chat.id, call.message.message_id, reply_markup=_cancel_kb())
+        bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m, _t=_tok: edit_extra_text_step(m, pid, _t))
 
     elif action.startswith("etitle:"):
         pid = int(action.split(":")[1])
@@ -4330,7 +5639,7 @@ def _send_addprod_title_prompt(chat_id, token):
     _folder = _sess.get("folder") if (_stype == "addprod" and isinstance(_sess, dict)) else None
     bot.send_message(
         chat_id,
-        "✙ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৫)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        "✙ <b>নতুন প্রোডাক্ট যোগ করুন (ধাপ ১/৬)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n"
         "✿ প্রোডাক্টের <b>নাম (Title)</b> লিখে পাঠান (বা /cancel):",
         reply_markup=_cancel_kb(), parse_mode="HTML",
     )
@@ -4372,7 +5681,7 @@ def addprod_step_title(message, data):
         return bot.reply_to(message, "𓏴 Invalid title. Cancelled.", reply_markup=admin_kb())
     data = dict(data or {})
     data["title"] = title
-    bot.reply_to(message, f"🃜 <b>ধাপ ২/৫:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):", reply_markup=_cancel_kb())
+    bot.reply_to(message, f"🃜 <b>ধাপ ২/৬:</b> <code>{safe_html(title)}</code> এর দাম (Price USDT) লিখুন (যেমন: <code>1.50</code>):", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, data)
 
 def addprod_step_price(message, data):
@@ -4386,7 +5695,29 @@ def addprod_step_price(message, data):
     except Exception:
         bot.reply_to(message, "𓏴 সঠিক দাম লিখুন (যেমন: <code>1.50</code>):", reply_markup=_cancel_kb())
         return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_price, data)
-    bot.reply_to(message, "✄ <b>ধাপ ৩/৫:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:", reply_markup=_cancel_kb())
+    bot.reply_to(message, "🃜 <b>ধাপ ৩/৬:</b> প্রোডাক্টের কেনা দাম (Cost USDT) লিখুন — প্রফিট হিসাবের জন্য (যেমন: <code>1.20</code>, না থাকলে <code>0</code>):", reply_markup=_cancel_kb())
+    bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_cost, data)
+
+def addprod_step_cost(message, data):
+    """Wizard step 3/6 (2026-12-06): per-unit cost price for profit
+    tracking. 0 / skip = no cost stored (panel profit then equals the
+    full sell price for that product)."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    txt = (message.text or "").strip().lower()
+    if txt in ("skip", "none", "-"):
+        data["cost_price"] = None
+    else:
+        try:
+            c = round(float(txt), 2)
+            data["cost_price"] = c if c > 0 else None
+        except Exception:
+            bot.reply_to(message, "𓏴 সঠিক কেনা দাম লিখুন (যেমন: <code>1.20</code>) অথবা <code>0</code>:", reply_markup=_cancel_kb())
+            return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_cost, data)
+    bot.reply_to(message, "✄ <b>ধাপ ৪/৬:</b> প্রোডাক্টের বিস্তারিত <b>বিবরণ (Description)</b> লিখে পাঠান:", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_desc, data)
 
 def addprod_step_desc(message, data):
@@ -4408,7 +5739,7 @@ def addprod_step_desc(message, data):
     set_user_session(ADMIN_ID, "addprod", data)
     bot.reply_to(
         message,
-        "✪ <b>ধাপ ৪/৫:</b> প্রোডাক্টের ধরন বেছে নিন:\n\n<b>AUTO</b> — কেনার সাথে সাথে স্টক থেকে ডেলিভারি\n<b>MANUAL</b> — অর্ডারের পর অ্যাডমিন ডেলিভারি দিবে",
+        "✪ <b>ধাপ ৫/৬:</b> প্রোডাক্টের ধরন বেছে নিন:\n\n<b>AUTO</b> — কেনার সাথে সাথে স্টক থেকে ডেলিভারি\n<b>MANUAL</b> — অর্ডারের পর অ্যাডমিন ডেলিভারি দিবে",
         reply_markup=kb,
         parse_mode="HTML",
     )
@@ -4489,6 +5820,63 @@ def addprod_step_stock_bulk(message, data):
     total = len(data.get("pieces", []))
     bot.reply_to(message, f"✙ {total} pieces queued. Send more, or /done to finish.", reply_markup=_cancel_kb())
     bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_bulk, data)
+def addprod_step_stock_shared(message, data):
+    """AUTO wizard, SHARED mode: ONE file of ANY type — the file ITSELF
+    is the product (a .txt is kept as the file, never unpacked). Then
+    the bot asks how many buyers it sells to."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    if not (message.document or message.photo or message.video):
+        bot.reply_to(message, "✄ Send ONE file — .txt, .apk, .html, .zip, tools, anything — or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_shared, data)
+    piece, _err = _file_piece_from_message(message, as_file=True)
+    if piece is None:
+        bot.reply_to(message, "✄ Could not read that file — try again, or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_stock_shared, data)
+    data["shared_piece"] = piece
+    set_user_session(ADMIN_ID, "addprod", data)
+    kb = types.InlineKeyboardMarkup(row_width=4)
+    kb.row(
+        sbtn("1", callback_data="adm:addstock:shared_qty:1", style="success"),
+        sbtn("10", callback_data="adm:addstock:shared_qty:10", style="success"),
+        sbtn("100", callback_data="adm:addstock:shared_qty:100", style="success"),
+        sbtn("1000", callback_data="adm:addstock:shared_qty:1000", style="success"),
+    )
+    kb.add(sbtn("✙ Custom number…", callback_data="adm:addstock:shared_qty_custom", style="success"))
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="adm:cancel_flow"))
+    note = _file_size_note(piece)
+    bot.reply_to(
+        message,
+        f"✙ Shared file: <code>{safe_html(piece.get('file_name') or 'file')}</code>"
+        + (f" ({_fmt_file_size(piece.get('file_size'))})" if piece.get("file_size") else "")
+        + "\n\nHow many buyers should this file sell to? The SAME file goes to each buyer; at 0 it is sold out."
+        + (note or ""),
+        reply_markup=kb, parse_mode="HTML",
+    )
+
+
+def addprod_step_shared_qty(message, data):
+    """Custom buyer count for the wizard SHARED mode."""
+    if message.from_user.id != ADMIN_ID or not _flow_ok("addprod", (data or {}).get("flow_token")):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    try:
+        n = int((message.text or "").strip())
+        if n < 1:
+            raise ValueError
+    except Exception:
+        bot.reply_to(message, "✄ Send a whole number (1 or more), or /cancel.", reply_markup=_cancel_kb())
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, addprod_step_shared_qty, data)
+    data["shared_total"] = n
+    set_user_session(ADMIN_ID, "addprod", data)
+    return _addprod_stock_finish(message.chat.id, data)
+
+
 def _addprod_stock_finish(chat_id, data):
     """Create the wizard product from the accumulated stock draft.
     ONE PIECE mode: all chunks joined into one piece, plus one piece per
@@ -4497,6 +5885,19 @@ def _addprod_stock_finish(chat_id, data):
     if not _flow_ok("addprod", (data or {}).get("flow_token")):
         return
     mode = (data or {}).get("stock_mode", "bulk")
+    if mode == "shared":
+        # SHARED: the file is attached AFTER the product is created
+        # (the announce inside _create_addprod_product is skipped for
+        # shared, and posted here so the stock line shows the count).
+        total = max(1, int(data.get("shared_total") or 1))
+        data["pieces"] = []
+        data["stock"] = total
+        pid = _create_addprod_product(chat_id, data)
+        piece = data.get("shared_piece")
+        if pid and piece:
+            set_shared_file(pid, piece, total)
+            announce_product(pid, added=total)
+        return
     if mode == "one":
         draft = "\n".join(c for c in (data.get("chunks") or []) if (c or "").strip()).strip()
         data["pieces"] = ([draft] if draft else []) + list(data.get("files") or [])
@@ -4530,6 +5931,9 @@ _FILE_DRAFTS = {}
 # Bulk stock sessions: pid -> list of queued pieces (one line each),
 # saved when the admin taps Done / sends /done.
 _STOCK_BULK_PENDING = {}
+# Shared-file setup: pid -> file piece dict waiting for the buyer count.
+# Set when the admin sends the file; consumed by the quantity choice.
+_SHARED_PENDING = {}
 
 
 def get_announce_group_id():
@@ -4574,7 +5978,7 @@ def announce_product(pid, added=None):
         lines.append(f"⛃ Price: <code>{price}</code>")
         lines.append("✮ Type: Manual")
     else:
-        total = count_unsold_stock(pid)
+        total = _remaining_stock(pid, p)
         if added is not None and added > 0:
             lines.append(f"✙ Added: <code>{added}</code>")
         lines.append(f"𓏴 Current stock: <code>{total}</code>")
@@ -4631,10 +6035,10 @@ def _create_addprod_product(chat_id, data, reply_to=None):
     with db() as con:
         cur = con.execute(
             """INSERT INTO products(
-                title, info_text, price, api_product_id, api_base_price, custom_markup,
+                title, info_text, price, cost_price, api_product_id, api_base_price, custom_markup,
                 is_home, folder_name, stock_display, stock_int, delivery_type, active
-            ) VALUES(?,?,?,NULL,NULL,0.0,0,?,?,?, ?,1)""",
-            (data["title"], data["info_text"], data["price"], _folder, str(data.get("stock", 0)), data.get("stock", 0), dtype)
+            ) VALUES(?,?,?,?,NULL,NULL,0.0,0,?,?,?, ?,1)""",
+            (data["title"], data["info_text"], data["price"], data.get("cost_price"), _folder, str(data.get("stock", 0)), data.get("stock", 0), dtype)
         )
         pid = cur.lastrowid
         con.commit()
@@ -4645,7 +6049,10 @@ def _create_addprod_product(chat_id, data, reply_to=None):
         add_stock_pieces(pid, pieces)
     # Announce the new product to the group (AUTO: Added = initial pieces;
     # MANUAL: price + type only, no stock lines). Silent if no group linked.
-    announce_product(pid, added=data.get("stock", 0) if dtype == "auto" else None)
+    # SHARED products announce later, after the file is attached, so the
+    # stock line shows the buyer count instead of 0.
+    if (data.get("stock_mode") != "shared"):
+        announce_product(pid, added=data.get("stock", 0) if dtype == "auto" else None)
 
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
@@ -4654,19 +6061,24 @@ def _create_addprod_product(chat_id, data, reply_to=None):
         sbtn("✄ Edit Product", callback_data=f"adm:edit:{pid}", style="success"),
         sbtn("Back to Admin Panel", callback_data="adm:back_edit", style="success"),
     )
+    if (data.get("stock_mode") == "shared"):
+        _stock_line = f"✙ <b>স্টক:</b> Shared × <code>{data.get('stock', 0)}</code> buyers\n"
+    else:
+        _stock_line = f"✙ <b>স্টক:</b> <code>{data.get('stock', 0)}</code> পিস\n"
     _text = (
         f"✪ <b>নতুন প্রোডাক্ট যুক্ত হয়েছে!</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"✿ <b>নাম:</b> {safe_html(data['title'])}\n"
         f"🃜 <b>দাম:</b> <code>${data['price']:.2f} USDT</code>\n"
         f"✙ <b>ধরন:</b> <code>{dtype.upper()}</code>\n"
-        f"✙ <b>স্টক:</b> <code>{data.get('stock', 0)}</code> পিস\n"
+        f"{_stock_line}"
         f"✿ <b>ক্যাটাগরি:</b> {safe_html(product_path_str(get_product(pid)))}"
     )
     if reply_to is not None:
         bot.reply_to(reply_to, _text, reply_markup=kb, parse_mode="HTML")
     else:
         bot.send_message(chat_id, _text, reply_markup=kb, parse_mode="HTML")
+    return pid
 
 # ---------------- OTHER ADMIN STEP HANDLERS ----------------
 def custom_global_markup_step(message):
@@ -4733,18 +6145,58 @@ def edit_price_step(message, pid, token=None):
         _flow_end()
         bot.reply_to(message, "𓏴 Invalid price.", reply_markup=admin_kb())
 
-def edit_stock_step(message, pid, token=None):
+def edit_cost_step(message, pid, token=None):
     if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
         return
     if message.text and message.text.strip() == "/cancel":
         _flow_end()
         return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
     try:
+        c = round(float(message.text.strip()), 2)
+        with db() as con:
+            con.execute("UPDATE products SET cost_price=? WHERE id=?", (c if c > 0 else None, pid))
+            con.commit()
+        supabase_sync_row_by_pk("products", "id", pid)
+        _flow_end()
+        bot.reply_to(message, f"✪ Cost updated to <code>${c:.2f}</code>!" if c > 0 else "✪ Cost cleared!", reply_markup=admin_kb())
+    except Exception:
+        _flow_end()
+        bot.reply_to(message, "𓏴 Invalid cost.", reply_markup=admin_kb())
+
+def edit_extra_text_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    txt = (message.text or "").strip()
+    if txt == "/clear":
+        txt = ""
+    with db() as con:
+        con.execute("UPDATE products SET extra_text=? WHERE id=?", (txt or None, pid))
+        con.commit()
+    supabase_sync_row_by_pk("products", "id", pid)
+    _flow_end()
+    bot.reply_to(message, "✪ Extra text updated!" if txt else "✪ Extra text cleared!", reply_markup=admin_kb())
+
+def edit_stock_step(message, pid, token=None):
+    if message.from_user.id != ADMIN_ID or not _flow_ok("edit_flow", token):
+        return
+    if message.text and message.text.strip() == "/cancel":
+        _flow_end()
+        return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=admin_kb())
+    _p = get_product(pid)
+    if _p and is_shared_product(_p):
+        _flow_end()
+        return bot.reply_to(message, "✄ Shared product — the buyer count is set from the Shared File option, not here.", reply_markup=admin_kb())
+    try:
         stk = max(0, int(message.text.strip()))
         with db() as con:
             con.execute("UPDATE products SET stock_int=?, stock_display=? WHERE id=?", (stk, str(stk), pid))
             con.commit()
         supabase_sync_row_by_pk("products", "id", pid)
+        if stk > 0:
+            clear_stock_out_alert(pid)
         _flow_end()
         bot.reply_to(message, f"✪ Stock set to <code>{stk}</code>!", reply_markup=admin_kb())
     except Exception:
@@ -4815,10 +6267,54 @@ def periodic_usdt_rate_refresh():
     except Exception as e:
         log.warning(f"Daily USDT rate refresh error: {e}")
 
+def supabase_pull_new_products():
+    """Pull products created in Supabase (e.g. added from the HTML admin
+    panel) that are missing locally. INSERT-ONLY: a cloud row never
+    overwrites a local product. Runs every 60s, so an HTML-added product
+    appears in /shop within a minute, no bot restart needed.
+    Returns the number of products added."""
+    if not supabase_is_configured():
+        return 0
+    try:
+        rows = supabase_fetch_all_rows("products")
+    except Exception as e:
+        log.warning(f"Supabase product pull failed: {e}")
+        return 0
+    if not rows:
+        return 0
+    added = 0
+    try:
+        with db() as con:
+            local_cols = {r["name"] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+            local_ids = {r[0] for r in con.execute("SELECT id FROM products").fetchall()}
+            for row in rows:
+                pid = row.get("id")
+                if pid is None or pid in local_ids:
+                    continue
+                filtered = {k: v for k, v in row.items() if k in local_cols and k != "id"}
+                if not filtered or not (filtered.get("title") or "").strip():
+                    continue
+                cols = ", ".join(["id"] + list(filtered.keys()))
+                placeholders = ", ".join(["?"] * (1 + len(filtered)))
+                con.execute(f"INSERT OR IGNORE INTO products ({cols}) VALUES ({placeholders})", [pid] + list(filtered.values()))
+                local_ids.add(pid)
+                added += 1
+            if added:
+                con.commit()
+    except Exception as e:
+        log.warning(f"Supabase product pull insert failed: {e}")
+        return 0
+    if added:
+        log.info(f"Supabase product pull: {added} new product(s) added from the HTML panel")
+    return added
+
+
 def periodic_supabase_sync_60s():
     try:
         if supabase_is_configured():
             supabase_push_all()
+            # Pull products added from the HTML admin panel (insert-only).
+            supabase_pull_new_products()
     except Exception as e:
         log.warning(f"60s Supabase sync error: {e}")
 
@@ -4855,6 +6351,7 @@ def main():
     scheduler.add_job(periodic_api_sync_30s, "interval", seconds=30, max_instances=1, coalesce=True)
     scheduler.add_job(periodic_usdt_rate_refresh, "interval", minutes=10, max_instances=1, coalesce=True)
     scheduler.add_job(periodic_supabase_sync_60s, "interval", seconds=60, max_instances=1, coalesce=True)
+    scheduler.add_job(periodic_surokkha_poll, "interval", seconds=SUROKKHA_POLL_INTERVAL_S, max_instances=1, coalesce=True)
     scheduler.start()
 
     log.info("Bot started. Polling...")
