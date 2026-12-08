@@ -799,8 +799,6 @@ def ensure_extended_schema():
         if _uid_row and not (_uid_row["value"] or "").strip():
             con.execute("UPDATE settings SET value=? WHERE key='binance_uid'", ("1300641969",))
         con.commit()
-    # Jailbreak category tree (owner, 2026-12-08) — seeded on startup.
-    seed_jailbreak_categories()
 
 # ---------------- SUPABASE CLOUD SYNC & RECOVERY ----------------
 SUPABASE_TABLES = [
@@ -1203,25 +1201,6 @@ def create_folder(name, parent_id=None):
         con.commit()
     supabase_sync_row_by_pk("custom_folders", "id", fid)
     return fid, None
-
-
-def seed_jailbreak_categories():
-    """Jailbreak category tree (owner, 2026-12-08): top-level 'Jailbreak'
-    with sub-categories Gemini / DeepSeek / Muse / Claude AI.
-    Idempotent — create_folder reuses an existing folder under the same
-    parent. A name already taken under a different parent is skipped
-    (category names are globally unique)."""
-    try:
-        jb_id, jb_err = create_folder("Jailbreak", None)
-        if not jb_id:
-            print(f"Jailbreak seed: top category skipped ({jb_err})")
-            return
-        for sub in ("Gemini", "DeepSeek", "Muse", "Claude AI"):
-            _sid, serr = create_folder(sub, jb_id)
-            if serr:
-                print(f"Jailbreak seed: sub-category '{sub}' skipped ({serr})")
-    except Exception as e:
-        print("Jailbreak seed skipped:", e)
 
 
 def get_folder_path(fid):
