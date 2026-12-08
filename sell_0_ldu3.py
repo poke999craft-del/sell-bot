@@ -256,6 +256,7 @@ def deposit_menu_kb(uid, rate):
         sbtn("✪ bKash", callback_data="dep_method:bkash", style="success"),
         sbtn("✪ Nagad", callback_data="dep_method:nagad", style="success"),
         sbtn("✪ Binance (Auto)", callback_data="dep_method:binance_auto", style="success"),
+        sbtn("✪ Binance Pay", callback_data="dep_method:binance", style="success"),
         sbtn(t(uid, "btn_back_wallet"), callback_data="my_balance", style="success"),
     )
     return kb
@@ -301,7 +302,7 @@ TR = {
         "oos_alert": "এই প্রোডাক্টটির স্টক বর্তমানে শেষ! নতুন স্টক আসলে @DARK67HACK চ্যানেলে জানানো হবে।",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>আপনার শপ ওয়ালেট ও ব্যালেন্স</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>নাম:</b> {name}\n<b>আইডি:</b> <code>{uid}</code>\n<b>ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>মোট অর্ডার:</b> <code>{orders_cnt}</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>bKash / Nagad / Binance-এর মাধ্যমে ব্যালেন্স যোগ করুন!</i>",
-        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash:</b> Send Money করে TrxID পাঠান — অ্যাডমিন ভেরিফাই করে ব্যালেন্স যোগ করবে।\n<b>Nagad:</b> Send Money করে TrxID পাঠান — অ্যাডমিন ভেরিফাই করে ব্যালেন্স যোগ করবে।\n<b>Binance (Auto):</b> ঠিক পরিমাণ USDT পাঠালেই অটো ভেরিফাই হবে।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
+        "dep_menu": f"🃜 <b>ওয়ালেটে ব্যালেন্স ডিপোজিট করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>আজকের মার্কেট USDT দাম:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>সোর্স: {{src}}</i>\n\n<b>bKash:</b> Send Money করে TrxID পাঠান — অ্যাডমিন ভেরিফাই করে ব্যালেন্স যোগ করবে।\n<b>Nagad:</b> Send Money করে TrxID পাঠান — অ্যাডমিন ভেরিফাই করে ব্যালেন্স যোগ করবে।\n<b>Binance (Auto):</b> ঠিক পরিমাণ USDT পাঠালেই অটো ভেরিফাই হবে।\n<b>Binance Pay:</b> UID-তে USDT পাঠিয়ে Order ID দিলেই অটো ভেরিফাই হবে।\nডিপোজিট সংক্রান্ত কোনো সমস্যা হলে তাৎক্ষণিক {SUPPORT} এর সাথে যোগাযোগ করুন।\n\nনিচে পেমেন্ট মেথড সিলেক্ট করুন:",
         "insuff_bal": "<b>পর্যাপ্ত ব্যালেন্স নেই</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>মোট প্রয়োজন:</b> <code>${total:.2f} USDT</code>\n<b>আপনার ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n\nপ্রথমে আপনার ওয়ালেটে ব্যালেন্স ডিপোজিট করুন:",
         "no_orders": "⚝ <b>আমার অর্ডারসমূহ</b>\n━━━━━━━━━━━━━━━━━━━━\n\nআপনি এখনো কোনো অর্ডার করেননি।",
         "orders_history": "⚝ <b>অর্ডার হিস্ট্রি</b>\n━━━━━━━━━━━━━━━━━━━━\nবিস্তারিত দেখতে নিচের অর্ডারে ক্লিক করুন",
@@ -359,7 +360,7 @@ TR = {
         "oos_alert": "𝐓𝐇𝐈𝐒 𝐏𝐑𝐎𝐃𝐔𝐂𝐓 𝐈𝐒 𝐂𝐔𝐑𝐑𝐄𝐍𝐓𝐋𝐘 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊! 𝐑𝐄𝐒𝐓𝐎𝐂𝐊𝐒 𝐀𝐑𝐄 𝐀𝐍𝐍𝐎𝐔𝐍𝐂𝐄𝐃 𝐈𝐍 @DARK67HACK.",
         "ask_admin": "✮𓏲ּ𝄢 Ask Admin (Live Chat)",
         "wallet_view": "🃜 <b>𝐘𝐎𝐔𝐑 𝐒𝐇𝐎𝐏 𝐖𝐀𝐋𝐋𝐄𝐓 & 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐀𝐌𝐄:</b> {name}\n<b>𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐎𝐑𝐃𝐄𝐑𝐒:</b> <code>{orders_cnt}</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐓𝐎𝐏 𝐔𝐏 𝐕𝐈𝐀 𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘!</i>",
-        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘 𝐀𝐍𝐃 𝐒𝐔𝐁𝐌𝐈𝐓 𝐓𝐇𝐄 𝐓𝐑𝐗𝐈𝐃 — 𝐀𝐃𝐌𝐈𝐍 𝐖𝐈𝐋𝐋 𝐕𝐄𝐑𝐈𝐅𝐘 𝐀𝐍𝐃 𝐂𝐑𝐄𝐃𝐈𝐓 𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄.\n\n<b>𝐁𝐈𝐍𝐀𝐍𝐂𝐄 (𝐀𝐔𝐓𝐎):</b> 𝐒𝐄𝐍𝐃 𝐓𝐇𝐄 𝐄𝐗𝐀𝐂𝐓 𝐔𝐒𝐃𝐓 𝐀𝐌𝐎𝐔𝐍𝐓 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃.\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
+        "dep_menu": f"🃜 <b>𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐓𝐎 𝐖𝐀𝐋𝐋𝐄𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐓𝐎𝐃𝐀𝐘'𝐒 𝐌𝐀𝐑𝐊𝐄𝐓 𝐔𝐒𝐃𝐓 𝐏𝐑𝐈𝐂𝐄:</b> <code>1 USDT = ৳{{rate:.2f}} BDT</code>\n<i>𝐒𝐎𝐔𝐑𝐂𝐄: {{src}}</i>\n\n<b>𝐁𝐊𝐀𝐒𝐇 / 𝐍𝐀𝐆𝐀𝐃:</b> 𝐒𝐄𝐍𝐃 𝐌𝐎𝐍𝐄𝐘 𝐀𝐍𝐃 𝐒𝐔𝐁𝐌𝐈𝐓 𝐓𝐇𝐄 𝐓𝐑𝐗𝐈𝐃 — 𝐀𝐃𝐌𝐈𝐍 𝐖𝐈𝐋𝐋 𝐕𝐄𝐑𝐈𝐅𝐘 𝐀𝐍𝐃 𝐂𝐑𝐄𝐃𝐈𝐓 𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄.\n\n<b>𝐁𝐈𝐍𝐀𝐍𝐂𝐄 (𝐀𝐔𝐓𝐎):</b> 𝐒𝐄𝐍𝐃 𝐓𝐇𝐄 𝐄𝐗𝐀𝐂𝐓 𝐔𝐒𝐃𝐓 𝐀𝐌𝐎𝐔𝐍𝐓 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃.\n<b>𝐁𝐈𝐍𝐀𝐍𝐂𝐄 𝐏𝐀𝐘:</b> 𝐒𝐄𝐍𝐃 𝐔𝐒𝐃𝐓 𝐓𝐎 𝐓𝐇𝐄 𝐔𝐈𝐃 𝐀𝐍𝐃 𝐏𝐀𝐒𝐓𝐄 𝐓𝐇𝐄 𝐎𝐑𝐃𝐄𝐑 𝐈𝐃 — 𝐀𝐔𝐓𝐎-𝐕𝐄𝐑𝐈𝐅𝐈𝐄𝐃.\n𝐅𝐎𝐑 𝐀𝐍𝐘 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐈𝐒𝐒𝐔𝐄, 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 {SUPPORT} 𝐈𝐌𝐌𝐄𝐃𝐈𝐀𝐓𝐄𝐋𝐘.\n\n𝐒𝐄𝐋𝐄𝐂𝐓 𝐀 𝐏𝐀𝐘𝐌𝐄𝐍𝐓 𝐌𝐄𝐓𝐇𝐎𝐃 𝐁𝐄𝐋𝐎𝐖:",
         "insuff_bal": "<b>𝐈𝐍𝐒𝐔𝐅𝐅𝐈𝐂𝐈𝐄𝐍𝐓 𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄</b>\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐎𝐑𝐃𝐄𝐑 𝐓𝐎𝐓𝐀𝐋:</b> <code>${total:.2f} USDT</code>\n<b>𝐘𝐎𝐔𝐑 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n\n𝐏𝐋𝐄𝐀𝐒𝐄 𝐃𝐄𝐏𝐎𝐒𝐈𝐓 𝐅𝐔𝐍𝐃𝐒 𝐈𝐍𝐓𝐎 𝐘𝐎𝐔𝐑 𝐖𝐀𝐋𝐋𝐄𝐓 𝐅𝐈𝐑𝐒𝐓:",
         "no_orders": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒</b>\n━━━━━━━━━━━━━━━━━━━━\n\n𝐘𝐎𝐔 𝐇𝐀𝐕𝐄𝐍'𝐓 𝐏𝐋𝐀𝐂𝐄𝐃 𝐀𝐍𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐘𝐄𝐓.",
         "orders_history": "⚝ <b>𝐌𝐘 𝐎𝐑𝐃𝐄𝐑𝐒 𝐇𝐈𝐒𝐓𝐎𝐑𝐘</b>\n━━━━━━━━━━━━━━━━━━━━\n𝐓𝐀𝐏 𝐀𝐍 𝐎𝐑𝐃𝐄𝐑 𝐁𝐄𝐋𝐎𝐖 𝐓𝐎 𝐕𝐈𝐄𝐖 𝐃𝐄𝐓𝐀𝐈𝐋𝐒",
@@ -593,6 +594,13 @@ def ensure_extended_schema():
             amount          REAL,
             created_at      TEXT DEFAULT (datetime('now'))
         );
+        CREATE TABLE IF NOT EXISTS binance_used_orders (
+            order_id        TEXT PRIMARY KEY,
+            user_id         INTEGER,
+            amount          REAL,
+            currency        TEXT,
+            used_at         TEXT DEFAULT (datetime('now'))
+        );
         CREATE TABLE IF NOT EXISTS user_sessions (
             user_id         INTEGER PRIMARY KEY,
             state_type      TEXT,
@@ -770,9 +778,13 @@ def ensure_extended_schema():
             "out_of_stock_mode": "red",
             "direct_buy_deposit": "0",
             "trc20_wallet": "",
-            "binance_uid": "",
+            # Binance Pay UID (owner, 2026-12-08) + auto-verify switch.
+            # Keys are already saved in the DB, so auto-verify defaults ON;
+            # turn it off any time in Admin Panel -> Deposit Settings.
+            "binance_uid": "1300641969",
             "binance_api_key": "",
             "binance_api_secret": "",
+            "binance_pay_auto_verify": "1",
             "bkash_number": "017XXXXXXXX",
             "nagad_number": "017XXXXXXXX",
             "manual_usdt_bdt_rate": "0",
@@ -782,6 +794,10 @@ def ensure_extended_schema():
             row = con.execute("SELECT value FROM settings WHERE key=?", (k,)).fetchone()
             if not row:
                 con.execute("INSERT INTO settings(key, value) VALUES(?,?)", (k, v))
+        # Existing DBs may already hold an empty binance_uid — fill it.
+        _uid_row = con.execute("SELECT value FROM settings WHERE key='binance_uid'").fetchone()
+        if _uid_row and not (_uid_row["value"] or "").strip():
+            con.execute("UPDATE settings SET value=? WHERE key='binance_uid'", ("1300641969",))
         con.commit()
 
 # ---------------- SUPABASE CLOUD SYNC & RECOVERY ----------------
@@ -793,6 +809,7 @@ SUPABASE_TABLES = [
     ("orders", "id"),
     ("deposit_requests", "id"),
     ("used_transactions", "tx_id"),
+    ("binance_used_orders", "order_id"),
     ("settings", "key"),
     ("live_chat_messages", "id"),
     ("stock_events", "id"),
@@ -1686,38 +1703,160 @@ def verify_trc20_transaction(txid: str, expected_wallet: str, min_timestamp_ms: 
         return False, 0.0, f"𓏴 No USDT (TRC20) transfer found to <code>{safe_html(expected_wallet)}</code>."
     return True, round(matched_amount, 4), "Verified on TRON Blockchain"
 
-def verify_binance_pay_transaction(order_or_tx_id: str, min_timestamp_ms: int = 0):
+# ============================================================
+#  BINANCE PAY AUTO-VERIFY (spec 2026-12-08, Pay UID 1300641969)
+#  Deposit + checkout share this verifier. Rules (Section 4):
+#  keys + auto-verify switch -> already-used -> 24h window fetch
+#  -> orderId match -> status (missing = completed) -> incoming
+#  -> currency whitelist BEFORE amount -> amount >= expected - 0.01.
+#  The claim (PRIMARY KEY insert) happens in the SAME transaction
+#  as the credit (credit_binance_pay_deposit) — never check-then-credit.
+# ============================================================
+BINANCE_PAY_UID = "1300641969"
+BINANCE_PAY_CURRENCIES = {"USDT", "USD", "BUSD", "FUSD", "FDUSD"}
+BINANCE_PAY_SUCCESS_STATUSES = {"SUCCESS", "COMPLETED", "PAID"}
+BINANCE_PAY_LOOKBACK_MS = 24 * 3600 * 1000
+BINANCE_PAY_AMOUNT_TOLERANCE = 0.01
+
+
+def binance_pay_auto_verify_enabled() -> bool:
+    return get_setting("binance_pay_auto_verify", "0").strip() == "1"
+
+
+def is_binance_pay_order_used(order_id: str) -> bool:
+    with db() as con:
+        row = con.execute("SELECT 1 FROM binance_used_orders WHERE order_id=?", ((order_id or "").strip(),)).fetchone()
+    return bool(row)
+
+
+def _binance_pay_server_time_ms():
+    """Binance server time (for -1021 clock-drift retry). ms or None."""
+    try:
+        with urllib.request.urlopen("https://api.binance.com/api/v3/time", timeout=10) as resp:
+            return int(json.loads(resp.read().decode("utf-8")).get("serverTime") or 0) or None
+    except Exception:
+        return None
+
+
+def _binance_pay_fetch(start_ms, end_ms, time_offset_ms=0):
+    """GET /sapi/v1/pay/transactions (signed, HMAC-SHA256).
+    Returns (records, error) — error is None on success."""
     api_key = get_setting("binance_api_key", "").strip()
     api_secret = get_setting("binance_api_secret", "").strip()
-    tx_ref = (order_or_tx_id or "").strip()
-
     if not api_key or not api_secret:
-        return False, False, 0.0, "Binance API Key not configured."
-    if is_tx_used(tx_ref):
-        return True, False, 0.0, "𓏴 This Binance Order/Transaction ID has already been used!"
-
+        return None, "Binance API Key not configured."
+    ts_ms = int(time.time() * 1000) + int(time_offset_ms)
+    query = f"startTime={int(start_ms)}&endTime={int(end_ms)}&limit=1000&timestamp={ts_ms}&recvWindow=5000"
+    sig = hmac.new(api_secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
+    url = f"https://api.binance.com/sapi/v1/pay/transactions?{query}&signature={sig}"
     try:
-        ts_ms = int(time.time() * 1000)
-        start_ms = max(0, ts_ms - 7 * 24 * 3600 * 1000)
-        query = f"startTime={start_ms}&endTime={ts_ms}&limit=100&timestamp={ts_ms}"
-        sig = hmac.new(api_secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
-        url = f"https://api.binance.com/sapi/v1/pay/transactions?{query}&signature={sig}"
         req = urllib.request.Request(url, headers={"X-MBX-APIKEY": api_key, "Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=15) as resp:
-            records = json.loads(resp.read().decode("utf-8")).get("data") or []
-        for rec in records:
-            oid = str(rec.get("orderId") or "")
-            tid = str(rec.get("transactionId") or "")
-            currency = (rec.get("currency") or "").upper()
-            amt = float(rec.get("amount") or 0)
-            rec_ts = int(rec.get("transactionTime") or 0)
-            if (tx_ref == oid or tx_ref == tid) and currency == "USDT" and amt > 0:
-                if min_timestamp_ms > 0 and rec_ts > 0 and rec_ts < (min_timestamp_ms - 600_000):
-                    return True, False, 0.0, "𓏴 This Binance payment is older than your deposit session."
-                return True, True, round(amt, 4), "Verified via Binance Pay API"
-        return True, False, 0.0, "𓏴 Matching incoming USDT payment not found on Binance Pay yet."
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            payload = json.loads(e.read().decode("utf-8", errors="ignore") or "{}")
+        except Exception:
+            payload = {}
+        code = payload.get("code")
+        msg = payload.get("msg") or f"HTTP {e.code}"
+        return None, f"API {code}: {msg}" if code is not None else f"HTTP {e.code}: {msg}"
     except Exception as e:
-        return True, False, 0.0, f"Binance API error: {e}"
+        return None, f"Binance API error: {e}"
+    if isinstance(payload, dict) and payload.get("code") not in (None, 0):
+        return None, f"API {payload.get('code')}: {payload.get('msg') or 'error'}"
+    records = (payload.get("data") or []) if isinstance(payload, dict) else []
+    return records, None
+
+
+def verify_binance_pay(order_id, expected_amount, request_created_ms):
+    """Spec Section 4 verifier.
+    Returns (outcome, amount, currency, message).
+    outcome: VERIFIED | NOT_CONFIGURED | ALREADY_USED | NOT_FOUND |
+             BAD_STATUS | NOT_INCOMING | AMOUNT_MISMATCH | API_ERROR"""
+    oid = (order_id or "").strip()
+    if not oid:
+        return "NOT_FOUND", 0.0, "", "Empty Order ID."
+    if not binance_pay_auto_verify_enabled():
+        return "NOT_CONFIGURED", 0.0, "", "Binance Pay auto-verify is OFF (Admin Panel)."
+    if not get_setting("binance_api_key", "").strip() or not get_setting("binance_api_secret", "").strip():
+        return "NOT_CONFIGURED", 0.0, "", "Binance API Key not configured."
+    if is_binance_pay_order_used(oid) or is_tx_used(oid):
+        return "ALREADY_USED", 0.0, "", "This Binance Order ID has already been used!"
+    now_ms = int(time.time() * 1000)
+    start_ms = max(0, int(request_created_ms or 0) - BINANCE_PAY_LOOKBACK_MS)
+    records, err = _binance_pay_fetch(start_ms, now_ms)
+    if err and "-1021" in err:
+        # Clock drift (Gotcha #5): retry ONCE with Binance server time.
+        srv = _binance_pay_server_time_ms()
+        if srv:
+            offset = srv - int(time.time() * 1000)
+            records, err = _binance_pay_fetch(start_ms, now_ms, time_offset_ms=offset)
+    if err:
+        return "API_ERROR", 0.0, "", err
+    row = None
+    for rec in records or []:
+        if str(rec.get("orderId") or "") == oid:
+            row = rec
+            break
+    if row is None:
+        return "NOT_FOUND", 0.0, "", "Matching Binance Pay Order ID not found yet."
+    # STATUS (Gotcha #1): missing status = COMPLETED; present must be success.
+    status = row.get("status")
+    if status is not None and str(status).upper() not in BINANCE_PAY_SUCCESS_STATUSES:
+        return "BAD_STATUS", 0.0, (row.get("currency") or "").upper(), f"Payment status is {status} (not completed)."
+    try:
+        amt = float(row.get("amount") or 0)
+    except (TypeError, ValueError):
+        amt = 0.0
+    currency = (row.get("currency") or "").upper()
+    if amt <= 0:
+        return "NOT_INCOMING", 0.0, currency, "Payment is not incoming (amount is not positive)."
+    # CURRENCY BEFORE AMOUNT (Gotcha #2): cheap-token trap.
+    if currency not in BINANCE_PAY_CURRENCIES:
+        return "AMOUNT_MISMATCH", 0.0, currency, f"Currency {currency or '?'} is not accepted (USDT/USD/BUSD/FUSD/FDUSD only)."
+    try:
+        expected = float(expected_amount or 0)
+    except (TypeError, ValueError):
+        expected = 0.0
+    if amt + BINANCE_PAY_AMOUNT_TOLERANCE < expected:
+        return "AMOUNT_MISMATCH", amt, currency, f"Paid ${amt:.2f} {currency} but ${expected:.2f} was expected."
+    return "VERIFIED", round(amt, 4), currency, "Verified via Binance Pay API"
+
+
+def credit_binance_pay_deposit(user_id, order_id, amount, currency, note="Auto-Verified via Binance Pay API"):
+    """Claim the Order ID + record the approved deposit + credit the
+    balance in ONE sqlite transaction (Gotcha #3 — the PRIMARY KEY
+    claim makes double-credit impossible). Returns (ok, new_balance, dep_id).
+    ok=False means the Order ID was already claimed — credit nothing."""
+    try:
+        with db() as con:
+            con.execute(
+                "INSERT INTO binance_used_orders(order_id, user_id, amount, currency) VALUES(?,?,?,?)",
+                ((order_id or "").strip(), int(user_id), float(amount), currency),
+            )
+            cur = con.execute(
+                "INSERT INTO deposit_requests(user_id, amount, method_name, tx_id, note, status) VALUES(?,?,'Binance Pay Auto',?,?,'approved')",
+                (int(user_id), float(amount), (order_id or "").strip(), note),
+            )
+            dep_id = cur.lastrowid
+            row = con.execute("SELECT balance FROM users WHERE user_id=?", (int(user_id),)).fetchone()
+            new_bal = round(float(row["balance"] if row else 0) + float(amount), 4)
+            con.execute("UPDATE users SET balance=? WHERE user_id=?", (new_bal, int(user_id)))
+            con.commit()
+    except sqlite3.IntegrityError:
+        return False, 0.0, 0
+    try:
+        mark_tx_used(order_id, "BinancePay", int(user_id), float(amount))
+    except Exception:
+        pass
+    try:
+        supabase_sync_row_by_pk("binance_used_orders", "order_id", (order_id or "").strip())
+        supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+        supabase_sync_row_by_pk("users", "user_id", int(user_id))
+    except Exception:
+        pass
+    return True, new_bal, dep_id
 
 # ============================================================
 #  PANDORA DIGITAL API & 30s AUTO STOCK/PRODUCT SYNC
@@ -3153,8 +3292,9 @@ def periodic_surokkha_poll():
 #  pending for manual review (admin Approve/Reject DM), same as
 #  Surokkha. A 429 stops the cycle (backoff - next cycle retries).
 #  The secret is NEVER logged; only the HMAC signature leaves the
-#  server. The older Binance Pay / UID flow (dep_method:binance,
-#  binance_tx_step, verify_binance_pay_transaction) is untouched.
+#  server. The Binance Pay / UID flow (dep_method:binance,
+#  binance_tx_step, verify_binance_pay) is the spec-compliant
+#  auto-verify gateway (2026-12-08) — separate from this one.
 # ============================================================
 def binance_is_configured() -> bool:
     return bool(BINANCE_API_KEY and BINANCE_API_SECRET and BINANCE_BASE_URL)
@@ -3607,28 +3747,34 @@ def cb_dep_method(call):
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, trc20_txid_step, wallet, start_ms)
 
     elif method == "binance":
+        # Binance Pay — AMOUNT FIRST (spec Section 1): the expected amount
+        # is known before payment, so API matching is reliable.
         b_uid = get_setting("binance_uid", "").strip()
         if not b_uid:
             kb = types.InlineKeyboardMarkup()
             kb.add(sbtn(" Back", callback_data="deposit_menu", style="success"))
             return bot.edit_message_text(f"✪ Binance UID not set yet. Contact {SUPPORT}.", call.message.chat.id, call.message.message_id, reply_markup=kb)
-        start_ms = int(time.time() * 1000)
-        set_user_session(uid, "dep_binance_tx", {"uid": b_uid, "start_ms": start_ms})
-        kb = types.InlineKeyboardMarkup()
-        kb.add(sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"))
+        kb = types.InlineKeyboardMarkup(row_width=4)
+        kb.row(
+            sbtn("$1", callback_data="dep_pay_qamt:1", style="success"),
+            sbtn("$2", callback_data="dep_pay_qamt:2", style="success"),
+            sbtn("$5", callback_data="dep_pay_qamt:5", style="success"),
+            sbtn("$10", callback_data="dep_pay_qamt:10", style="success"),
+        )
+        kb.add(
+            sbtn("✪ Custom Amount", callback_data="dep_pay_custom", style="success"),
+            sbtn(t(uid, "btn_cancel"), style="danger", callback_data="deposit_menu"),
+        )
         text = (
-            "🃚 <b>Binance Pay / UID Deposit</b>\n"
+            "🃚 <b>Binance Pay Deposit</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n\n"
-            f"ⓘ <b>Binance Pay UID:</b> <code>{safe_html(b_uid)}</code>\n"
-            "🃜 <b>Currency:</b> <code>USDT</code>\n\n"
-            "1 Send <b>USDT</b> to the Binance UID above.\n"
-            "2 Send your <b>Order ID / Transaction ID</b> or screenshot here."
+            "🃜 <b>How much do you want to deposit?</b>\n"
+            "Pick an amount — you will pay exactly this much to the Binance Pay UID."
         )
         try:
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
         except Exception:
             bot.send_message(call.message.chat.id, text, reply_markup=kb, parse_mode="HTML")
-        bot.register_next_step_handler_by_chat_id(call.message.chat.id, binance_tx_step, b_uid, start_ms)
 
     elif method == "surokkha":
         rate, src = get_live_usdt_bdt_rate(force_refresh=True)
@@ -3774,7 +3920,78 @@ def trc20_txid_step(message, wallet, start_ms):
         bot.edit_message_text(f"{info_msg}\n\n Send a valid <b>TRC20 TxID</b> or /cancel:", wait_m.chat.id, wait_m.message_id, parse_mode="HTML")
         bot.register_next_step_handler_by_chat_id(message.chat.id, trc20_txid_step, wallet, start_ms)
 
-def binance_tx_step(message, b_uid, start_ms):
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_pay_qamt:"))
+def cb_dep_pay_qamt(call):
+    _, amt_s = call.data.split(":")
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    show_binance_pay_uid(call.message.chat.id, call.from_user.id, float(amt_s), edit_msg_id=call.message.message_id)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dep_pay_custom"))
+def cb_dep_pay_custom(call):
+    bot.clear_step_handler_by_chat_id(call.message.chat.id)
+    bot.answer_callback_query(call.id)
+    text = (
+        "🃚 <b>Binance Pay — ENTER YOUR OWN AMOUNT</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "TYPE THE DOLLAR AMOUNT (E.G. <code>0.30</code> OR <code>1.80</code>):"
+    )
+    try:
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, parse_mode="HTML")
+    except Exception:
+        bot.send_message(call.message.chat.id, text, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(call.message.chat.id, binance_pay_amount_step)
+
+
+def binance_pay_amount_step(message):
+    if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
+        clear_user_session(message.from_user.id)
+        if message.text.strip() == "/cancel":
+            return bot.reply_to(message, "𓏴 Cancelled.", reply_markup=main_menu_kb(message.from_user.id))
+        return handle_bottom_reply_buttons(message)
+    try:
+        usdt_amt = round(float((message.text or "").strip()), 2)
+        if usdt_amt <= 0:
+            raise ValueError()
+    except Exception:
+        bot.reply_to(message, "𓏴 Invalid number (e.g. <code>0.30</code>) or /cancel:")
+        return bot.register_next_step_handler_by_chat_id(message.chat.id, binance_pay_amount_step)
+    show_binance_pay_uid(message.chat.id, message.from_user.id, usdt_amt)
+
+
+def show_binance_pay_uid(chat_id, user_id, amount, edit_msg_id=None):
+    """Amount chosen — show the Pay UID + exact amount, then wait for the
+    Order ID. The expected amount + request time are stored so the
+    verifier can match them (spec Section 1: amount-first)."""
+    b_uid = get_setting("binance_uid", "").strip()
+    if not b_uid:
+        return bot.send_message(chat_id, f"✪ Binance UID not set yet. Contact {SUPPORT}.")
+    start_ms = int(time.time() * 1000)
+    set_user_session(user_id, "dep_binance_tx", {"uid": b_uid, "start_ms": start_ms, "expected_amt": float(amount)})
+    kb = types.InlineKeyboardMarkup()
+    kb.add(sbtn("𓏴 Cancel", style="danger", callback_data="deposit_menu"))
+    text = (
+        "🃚 <b>Binance Pay Deposit</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"ⓘ <b>Binance Pay UID:</b> <code>{safe_html(b_uid)}</code>\n"
+        f"🃜 <b>Amount to pay:</b> <code>${float(amount):.2f} USDT</code>\n"
+        "🃜 <b>Currency:</b> <code>USDT</code>\n\n"
+        f"1 Send exactly <b>${float(amount):.2f} USDT</b> to the Binance Pay UID above (Binance Pay / Send).\n"
+        "2 Copy the <b>Order ID</b> from the payment receipt and paste it here.\n\n"
+        "𖣘 <i>Auto-verified by Binance API in seconds — no screenshot needed.</i>"
+    )
+    try:
+        if edit_msg_id:
+            bot.edit_message_text(text, chat_id, edit_msg_id, reply_markup=kb, parse_mode="HTML")
+        else:
+            bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    except Exception:
+        bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
+    bot.register_next_step_handler_by_chat_id(chat_id, binance_tx_step, b_uid, start_ms, float(amount))
+
+
+def binance_tx_step(message, b_uid, start_ms, expected_amt=0.0):
     if message.text and message.text.strip() in MENU_BUTTON_TEXTS:
         clear_user_session(message.from_user.id)
         if message.text.strip() == "/cancel":
@@ -3784,57 +4001,78 @@ def binance_tx_step(message, b_uid, start_ms):
     tx_ref = (message.text or message.caption or "").strip()
     file_id = message.photo[-1].file_id if message.photo else (message.document.file_id if message.document else None)
 
+    def _manual_pending(reason):
+        """Spec Section 4/5: any non-verified outcome -> NO credit, the
+        deposit goes to the admin for manual approval, and the admin is
+        notified with the outcome (Gotcha #4 — never silent)."""
+        clear_user_session(message.from_user.id)
+        with db() as con:
+            cur = con.execute(
+                "INSERT INTO deposit_requests(user_id, amount, method_name, tx_id, screenshot_file, note, status) VALUES(?,?,'Binance Pay',?,?,?,'pending')",
+                (message.from_user.id, float(expected_amt or 0), tx_ref, file_id,
+                 f"Binance Pay {reason}")
+            )
+            dep_id = cur.lastrowid
+            con.commit()
+        supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
+        bot.reply_to(
+            message,
+            f"✪ <b>Binance Pay Deposit Submitted (#DEP{dep_id})</b>\n"
+            f"𖣘 {safe_html(reason)}\nAdmin will verify shortly.",
+            reply_markup=main_menu_kb(message.from_user.id),
+        )
+        adm_kb = types.InlineKeyboardMarkup(row_width=2)
+        adm_kb.add(
+            sbtn("✄ Enter USDT & Approve", style="success", callback_data=f"adm_dep_edit:{dep_id}"),
+            sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
+            sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}", style="success"),
+        )
+        cap = (
+            f"🃚 <b>Binance Pay Deposit — Manual Check (#DEP{dep_id})</b>\n"
+            f"✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\n"
+            f"🃜 Expected: <code>${float(expected_amt or 0):.2f} USDT</code>\n"
+            f"ⓘ Order ID: <code>{safe_html(tx_ref or 'Screenshot')}</code>\n"
+            f"𓏴 <b>Auto-verify: {safe_html(reason)}</b>"
+        )
+        try:
+            if file_id and message.photo:
+                bot.send_photo(ADMIN_ID, file_id, caption=cap, reply_markup=adm_kb)
+            else:
+                bot.send_message(ADMIN_ID, cap, reply_markup=adm_kb)
+        except Exception:
+            pass
+        return dep_id
+
     if tx_ref and not file_id:
-        api_cfg, ok, amt_usdt, msg_info = verify_binance_pay_transaction(tx_ref, min_timestamp_ms=start_ms)
-        if api_cfg:
-            if ok and amt_usdt > 0:
+        outcome, amt_usdt, currency, msg_info = verify_binance_pay(tx_ref, expected_amt, start_ms)
+        if outcome == "VERIFIED":
+            ok, new_bal, dep_id = credit_binance_pay_deposit(message.from_user.id, tx_ref, amt_usdt, currency)
+            if ok:
                 clear_user_session(message.from_user.id)
-                mark_tx_used(tx_ref, "BinancePay", message.from_user.id, amt_usdt)
-                with db() as con:
-                    cur = con.execute(
-                        "INSERT INTO deposit_requests(user_id, amount, method_name, tx_id, note, status) VALUES(?,?,'Binance Pay Auto',?,?,'approved')",
-                        (message.from_user.id, amt_usdt, tx_ref, "Auto-Verified via Binance API")
-                    )
-                    dep_id = cur.lastrowid
-                    con.commit()
-                supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
-                new_bal = add_user_balance(message.from_user.id, amt_usdt)
                 maybe_pay_referral_deposit(message.from_user.id, amt_usdt)
                 bot.reply_to(
                     message,
-                    f"✪ <b>Binance Pay Auto-Verified!</b>\n🃜 +${amt_usdt:.2f} USDT | 🃜 Balance: ${new_bal:.2f} USDT",
+                    f"✪ <b>Binance Pay Auto-Verified!</b>\n🃜 +${amt_usdt:.2f} {currency} | 🃜 Balance: ${new_bal:.2f} USDT",
                     reply_markup=main_menu_kb(message.from_user.id)
                 )
+                # Admin notified on success too (Gotcha #4).
+                try:
+                    bot.send_message(
+                        ADMIN_ID,
+                        f"✪ <b>Binance Pay Auto-Verified (#DEP{dep_id})</b>\n"
+                        f"✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\n"
+                        f"🃜 +${amt_usdt:.2f} {currency} | Order ID: <code>{safe_html(tx_ref)}</code>",
+                    )
+                except Exception:
+                    pass
                 return
-            else:
-                bot.reply_to(message, f"{msg_info}\n\nSend valid Binance Order/Tx ID or screenshot (or /cancel):")
-                return bot.register_next_step_handler_by_chat_id(message.chat.id, binance_tx_step, b_uid, start_ms)
+            # Lost the claim race between verify and credit — manual check.
+            return _manual_pending("ALREADY_USED — this Order ID was just used by another request.")
+        # Every other outcome: no credit, manual admin approval (spec).
+        return _manual_pending(f"{outcome} — {msg_info}")
 
-    clear_user_session(message.from_user.id)
-    with db() as con:
-        cur = con.execute(
-            "INSERT INTO deposit_requests(user_id, amount, method_name, tx_id, screenshot_file, note, status) VALUES(?,0,'Binance UID',?,?,?,'pending')",
-            (message.from_user.id, tx_ref, file_id, tx_ref or "Screenshot")
-        )
-        dep_id = cur.lastrowid
-        con.commit()
-    supabase_sync_row_by_pk("deposit_requests", "id", dep_id)
-
-    bot.reply_to(message, f"✪ <b>Binance Deposit Submitted (#DEP{dep_id})</b>\n𖣘 Admin will verify shortly.", reply_markup=main_menu_kb(message.from_user.id))
-    adm_kb = types.InlineKeyboardMarkup(row_width=2)
-    adm_kb.add(
-        sbtn("✄ Enter USDT & Approve", style="success", callback_data=f"adm_dep_edit:{dep_id}"),
-        sbtn("𓏴 Reject", style="danger", callback_data=f"adm_dep_no:{dep_id}"),
-        sbtn("✮𓏲ּ𝄢 Message User", callback_data=f"adm_msg_u:{message.from_user.id}", style="success"),
-    )
-    cap = f"🃚 <b>New Binance UID Deposit (#DEP{dep_id})</b>\n✮ {safe_html(message.from_user.first_name)} (<code>{message.from_user.id}</code>)\nⓘ Ref: <code>{safe_html(tx_ref or 'Screenshot')}</code>"
-    try:
-        if file_id and message.photo:
-            bot.send_photo(ADMIN_ID, file_id, caption=cap, reply_markup=adm_kb)
-        else:
-            bot.send_message(ADMIN_ID, cap, reply_markup=adm_kb)
-    except Exception:
-        pass
+    # Screenshot/file sent (never asked for, but accepted) -> manual check.
+    return _manual_pending("Screenshot received — manual check.")
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("dep_qamt:"))
 def cb_dep_qamt(call):
@@ -4008,7 +4246,7 @@ def handle_unexpected_media(message):
             float(payload.get("rate", 122.0))
         )
     elif state_type == "dep_binance_tx" and payload:
-        return binance_tx_step(message, payload.get("uid", ""), payload.get("start_ms", 0))
+        return binance_tx_step(message, payload.get("uid", ""), payload.get("start_ms", 0), float(payload.get("expected_amt") or 0))
     elif state_type == "live_chat":
         return live_chat_user_step(message)
 
@@ -5660,6 +5898,36 @@ def _show_announce_menu(chat_id, msg_id=None, note=None):
         bot.send_message(chat_id, text, reply_markup=kb, parse_mode="HTML")
 
 
+def _dep_settings_text_kb():
+    """Deposit / auto-verify settings page (shared by dep_settings +
+    the Binance Pay auto-verify toggle)."""
+    rate, src = get_live_usdt_bdt_rate(force_refresh=True)
+    pay_on = binance_pay_auto_verify_enabled()
+    text = (
+        "🃜 <b>Deposit, Auto-Verify &amp; Daily Rate Settings</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"🃜 TRC20 Wallet: <code>{safe_html(get_setting('trc20_wallet', '') or 'Not Set')}</code>\n"
+        f"🃚 Binance UID: <code>{safe_html(get_setting('binance_uid', '') or 'Not Set')}</code>\n"
+        f"✪ Binance API: <code>{'Configured ✪' if get_setting('binance_api_key', '') else 'Not Set'}</code>\n"
+        f"🃚 Binance Pay Auto-Verify: <code>{'ON ✪' if pay_on else 'OFF'}</code>\n"
+        f"🃜 bKash: <code>{safe_html(get_setting('bkash_number', ''))}</code> | Nagad: <code>{safe_html(get_setting('nagad_number', ''))}</code>\n"
+        f"🃜 Active Rate: <code>৳{rate:.2f}</code> ({safe_html(src)})"
+    )
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        sbtn("🃜 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet", style="success"),
+        sbtn("🃚 Set Binance UID", callback_data="adm:set_cfg:binance_uid", style="success"),
+        sbtn("✪ Set Binance Key", callback_data="adm:set_cfg:binance_api_key", style="success"),
+        sbtn("✪ Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret", style="success"),
+        sbtn(f"🃚 Binance Pay Auto-Verify: {'ON — Tap to turn OFF' if pay_on else 'OFF — Tap to turn ON'}", callback_data="adm:toggle_pay_verify", style="success"),
+        sbtn("🃜 Set bKash Number", callback_data="adm:set_cfg:bkash_number", style="success"),
+        sbtn("🃜 Set Nagad Number", callback_data="adm:set_cfg:nagad_number", style="success"),
+        sbtn("🃜 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate", style="success"),
+        sbtn("✮ Refresh Market Rate", callback_data="adm:dep_settings", style="success"),
+        sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"),
+    )
+    return text, kb
+
+
 @bot.callback_query_handler(func=lambda c: c.data.startswith("adm:"))
 def cb_admin(call):
     if call.from_user.id != ADMIN_ID:
@@ -5805,27 +6073,12 @@ def cb_admin(call):
         bot.register_next_step_handler_by_chat_id(call.message.chat.id, lambda m: (set_setting("pandora_api_key", m.text.strip()), bot.reply_to(m, "✪ Updated!", reply_markup=admin_kb())))
 
     elif action == "dep_settings":
-        rate, src = get_live_usdt_bdt_rate(force_refresh=True)
-        text = (
-            "🃜 <b>Deposit, Auto-Verify &amp; Daily Rate Settings</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-            f"🃜 TRC20 Wallet: <code>{safe_html(get_setting('trc20_wallet', '') or 'Not Set')}</code>\n"
-            f"🃚 Binance UID: <code>{safe_html(get_setting('binance_uid', '') or 'Not Set')}</code>\n"
-            f"✪ Binance API: <code>{'Configured ✪' if get_setting('binance_api_key', '') else 'Not Set'}</code>\n"
-            f"🃜 bKash: <code>{safe_html(get_setting('bkash_number', ''))}</code> | Nagad: <code>{safe_html(get_setting('nagad_number', ''))}</code>\n"
-            f"🃜 Active Rate: <code>৳{rate:.2f}</code> ({safe_html(src)})"
-        )
-        kb = types.InlineKeyboardMarkup(row_width=2)
-        kb.add(
-            sbtn("🃜 Set TRC20 Wallet", callback_data="adm:set_cfg:trc20_wallet", style="success"),
-            sbtn("🃚 Set Binance UID", callback_data="adm:set_cfg:binance_uid", style="success"),
-            sbtn("✪ Set Binance Key", callback_data="adm:set_cfg:binance_api_key", style="success"),
-            sbtn("✪ Set Binance Secret", callback_data="adm:set_cfg:binance_api_secret", style="success"),
-            sbtn("🃜 Set bKash Number", callback_data="adm:set_cfg:bkash_number", style="success"),
-            sbtn("🃜 Set Nagad Number", callback_data="adm:set_cfg:nagad_number", style="success"),
-            sbtn("🃜 BDT Rate (0=Daily Market)", callback_data="adm:set_cfg:manual_usdt_bdt_rate", style="success"),
-            sbtn("✮ Refresh Market Rate", callback_data="adm:dep_settings", style="success"),
-            sbtn(" Back to Admin", callback_data="adm:back_edit", style="success"),
-        )
+        text, kb = _dep_settings_text_kb()
+        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
+
+    elif action == "toggle_pay_verify":
+        set_setting("binance_pay_auto_verify", "0" if binance_pay_auto_verify_enabled() else "1")
+        text, kb = _dep_settings_text_kb()
         bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb, parse_mode="HTML")
 
     elif action.startswith("set_cfg:"):
