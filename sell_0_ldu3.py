@@ -1200,6 +1200,16 @@ def create_folder(name, parent_id=None):
         fid = cur.lastrowid
         con.commit()
     supabase_sync_row_by_pk("custom_folders", "id", fid)
+    # NEW CATEGORY ANNOUNCE (2026-12-10): a truly new category is
+    # announced to the group + ALL users, same as a stock refill.
+    # This is the single choke point, so every creation path is covered:
+    # admin Add Category, wizard New Category, and the product wizard's
+    # auto-create. Re-using an existing folder never announces. Guarded
+    # so a failed announce can never break category creation.
+    try:
+        announce_new_category(fid)
+    except Exception as e:
+        log.warning(f"New-category announce failed for folder {fid}: {e}")
     return fid, None
 
 
@@ -2191,17 +2201,25 @@ def send_language_picker(chat_id, edit_msg_id=None):
 def check_join(user_id: int) -> bool:
     # Group first (2026-12-07): the announcement group "K" is the first
     # gate, @DARK67HACK channel second. The group id is auto-learned when
-    # the bot is added to the group (my_chat_member handler). Until the bot
-    # can actually see the group, the group check is skipped so the bot
-    # never locks everyone out.
+    # the bot is added to the group (my_chat_member handler).
+    # 2026-12-10: the group gate is NEVER silently skipped. When the
+    # group id is unknown, or the bot cannot read the group (not added /
+    # not admin), the user counts as NOT joined, so /start shows the
+    # force-join prompt (Join Group + @DARK67HACK + Verify) instead of
+    # letting them straight into the menu. Order is unchanged: group
+    # first, channel second. NOTE: if the bot is really not in group K,
+    # nobody can verify until the admin adds it there as admin.
     gid = get_announce_group_id()
-    if gid:
-        try:
-            m = bot.get_chat_member(gid, user_id)
-            if m.status in ("left", "kicked"):
-                return False
-        except ApiTelegramException as e:
-            log.warning(f"Group join check skipped (bot not in group?): {e}")
+    if not gid:
+        log.warning("Group join check: no announcement group registered — treating as not joined")
+        return False
+    try:
+        m = bot.get_chat_member(gid, user_id)
+        if m.status in ("left", "kicked"):
+            return False
+    except ApiTelegramException as e:
+        log.warning(f"Group join check failed (bot not in group / not admin?): {e}")
+        return False
     for chat_id in (CHANNEL_1_ID, CHANNEL_2_ID):
         try:
             m = bot.get_chat_member(chat_id, user_id)
@@ -5289,7 +5307,7 @@ def stock_add1_step(message, pid, token=None):
         pieces = ([draft] if draft else []) + files
         n = add_stock_pieces(pid, pieces)
         if n > 0:
-            announce_product(pid, added=n)
+            announce_stock_update(pid, added=n)
         bot.reply_to(message, f"✙ {n} piece(s) saved. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
         return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
@@ -5337,7 +5355,7 @@ def stock_bulk_step(message, pid, token=None):
         pieces = _STOCK_BULK_PENDING.pop(pid, [])
         n = add_stock_pieces(pid, pieces)
         if n > 0:
-            announce_product(pid, added=n)
+            announce_stock_update(pid, added=n)
         bot.reply_to(message, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
         return show_stock_mgr(message.chat.id, pid)
     if message.text and message.text.strip() == "/cancel":
@@ -5438,7 +5456,7 @@ def shared_qty_custom_step(message, pid, token=None):
         return bot.reply_to(message, "✄ Shared file session expired — start again from Stock Manager.")
     if not set_shared_file(pid, piece, n):
         return bot.reply_to(message, "✄ Could not set the shared file — this product has per-piece stock. Sell or delete it first.")
-    announce_product(pid, added=n)
+    announce_stock_update(pid, added=n)
     bot.reply_to(message, f"✙ Shared file set: <code>{safe_html(piece.get('file_name') or 'file')}</code> — sells to <code>{n}</code> buyers.")
     return show_stock_mgr(message.chat.id, pid)
 
@@ -5706,7 +5724,7 @@ def cb_stock_mgr(call):
         pieces = _STOCK_BULK_PENDING.pop(pid, [])
         n = add_stock_pieces(pid, pieces)
         if n > 0:
-            announce_product(pid, added=n)
+            announce_stock_update(pid, added=n)
         bot.send_message(call.message.chat.id, f"✙ {n} pieces added. Unsold now: <code>{count_unsold_stock(pid)}</code>.")
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_mgr:"):
@@ -5720,7 +5738,7 @@ def cb_stock_mgr(call):
         if pieces:
             n = add_stock_pieces(pid, pieces)
             if n > 0:
-                announce_product(pid, added=n)
+                announce_stock_update(pid, added=n)
         _announce_pending_stock(pid)
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_add1:"):
@@ -5778,7 +5796,7 @@ def cb_stock_mgr(call):
             return bot.send_message(call.message.chat.id, "✄ Shared file session expired — start again from Stock Manager.")
         if not set_shared_file(pid, piece, n):
             return bot.send_message(call.message.chat.id, "✄ Could not set the shared file — this product has per-piece stock. Sell or delete it first.")
-        announce_product(pid, added=n)
+        announce_stock_update(pid, added=n)
         bot.send_message(call.message.chat.id, f"✙ Shared file set: <code>{safe_html(piece.get('file_name') or 'file')}</code> — sells to <code>{n}</code> buyers.")
         return show_stock_mgr(call.message.chat.id, pid, call.message.message_id)
     if data.startswith("adm:stock_list:"):
@@ -6909,9 +6927,10 @@ def _addprod_stock_finish(chat_id, data):
 # The bot auto-registers the FIRST group/supergroup it is added to as the
 # announcement group (see on_bot_chat_member below). The chat id is stored
 # in settings, so it survives restarts. First group added wins; later adds
-# are ignored. Announce posts go ONLY to that group, and ONLY for two
-# events: a new product is created, and stock is added (bulk / one-by-one
-# session end). No posts for edits, deletes, deposits, orders or delivery.
+# are ignored. Announcements go to that group AND are DM'd to ALL bot
+# users, for three events: a new category is created, a new product is
+# created, and stock is added (bulk / one-by-one session end). No posts
+# for edits, deletes, deposits, orders or delivery.
 ANNOUNCE_GROUP_KEY = "announce_group_id"
 
 # Pieces added during an in-progress one-by-one stock session, per product.
@@ -6955,40 +6974,58 @@ def _announce_price_str(price) -> str:
 
 
 def announce_product(pid, added=None):
-    """Post a new-product / restock announcement to the registered group.
+    """Post a new-product / restock announcement to the registered group
+    AND DM the SAME message to ALL bot users (2026-12-10: a new product
+    must reach every user, not just the group).
     pid: product id. added: pieces added in this event (None = not a
-    stock-add event). Silent no-op when no group is registered or the
-    product is gone. Format (no colourful emoji, B&W icons only):
-    product name (no icon) / Added / Current stock / Price, then a
-    full-width blue Buy Now button deep-linking to the bot."""
+    stock-add event). Silent no-op when the product is gone. Format
+    (B&W icons only): ⬩➤ title / divider / ⬩ lines for Category /
+    Added / Current stock / Price / Type, then a full-width blue Buy
+    Now button deep-linking to the bot. Returns (group_posted, sent,
+    failed). Never raises: every send is guarded."""
     gid = get_announce_group_id()
-    if not gid:
-        return
     p = get_product(pid)
     if not p:
-        return
+        return (False, 0, 0)
     title = clean_product_title(p["title"])
     price = _announce_price_str(p["price"])
     dtype = (p["delivery_type"] or "auto") if "delivery_type" in p.keys() else "auto"
-    lines = [f"<b>{safe_html(fancy(title))}</b>", "━━━━━━━━━━━━━━━━━━━━"]
-    lines.append(f"✿ Category: <code>{safe_html(product_path_str(p))}</code>")
+    lines = [f"⬩➤ <b>{safe_html(fancy(title))}</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    lines.append(f"⬩ <b>Category:</b> <code>{safe_html(product_path_str(p))}</code>")
     if dtype == "manual":
-        lines.append(f"⛃ Price: <code>{price}</code>")
-        lines.append("✮ Type: Manual")
+        lines.append(f"⬩ <b>Price:</b> <code>{price}</code>")
+        lines.append("⬩ <b>Type:</b> Manual")
     else:
         total = _remaining_stock(pid, p)
         if added is not None and added > 0:
-            lines.append(f"✙ Added: <code>{added}</code>")
-        lines.append(f"𓏴 Current stock: <code>{total}</code>")
-        lines.append(f"⛃ Price: <code>{price}</code>")
+            lines.append(f"⬩ <b>Added:</b> <code>{added}</code>")
+        lines.append(f"⬩ <b>Current stock:</b> <code>{total}</code>")
+        lines.append(f"⬩ <b>Price:</b> <code>{price}</code>")
+    text = "\n".join(lines)
     kb = types.InlineKeyboardMarkup()
     # Plain "Buy Now" (no working icon — this button copies the reference
     # post design), blue primary style, URL deep-link into the bot.
     kb.add(StyledInlineButton(text="Buy Now", style="primary", url=get_buy_deeplink(pid)))
-    try:
-        bot.send_message(gid, "\n".join(lines), reply_markup=kb, parse_mode="HTML")
-    except Exception as e:
-        log.warning(f"Announcement post failed for group {gid}: {e}")
+    group_posted = False
+    if gid:
+        try:
+            bot.send_message(gid, text, reply_markup=kb, parse_mode="HTML")
+            group_posted = True
+        except Exception as e:
+            log.warning(f"Announcement post failed for group {gid}: {e}")
+    # DM the SAME message to ALL users (new-product broadcast).
+    sent = failed = 0
+    for uid in all_user_ids():
+        try:
+            bot.send_message(uid, text, reply_markup=kb, parse_mode="HTML")
+            sent += 1
+        except Exception:
+            failed += 1
+    if failed:
+        log.warning(f"New-product broadcast for product {pid}: sent {sent}, failed {failed}")
+    else:
+        log.info(f"New-product broadcast for product {pid}: sent {sent} (group={'yes' if group_posted else 'no'})")
+    return (group_posted, sent, failed)
 
 
 def _announce_pending_stock(pid):
@@ -6996,6 +7033,131 @@ def _announce_pending_stock(pid):
     n = _STOCK_ANNOUNCE_PENDING.pop(pid, 0)
     if n > 0:
         announce_product(pid, added=n)
+
+
+def _stock_update_message(pid, added):
+    """B&W stock-update message (HTML) + Buy Now keyboard.
+
+    Clean premium shape in the bot's black-and-white style: ⬩➤ title,
+    divider, then ⬩ lines for Added / Current stock / Price, then a
+    full-width Buy Now button deep-linking into the bot. Returns
+    (text, kb) or (None, None) when the product is gone."""
+    p = get_product(pid)
+    if not p:
+        return None, None
+    title = clean_product_title(p["title"])
+    price = _announce_price_str(p["price"])
+    total = _remaining_stock(pid, p)
+    text = (
+        f"⬩➤ <b>{safe_html(title)}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"⬩ <b>Added:</b> <code>{added}</code>\n"
+        f"⬩ <b>Current stock:</b> <code>{total}</code>\n"
+        f"⬩ <b>Price:</b> <code>{price}</code>"
+    )
+    kb = types.InlineKeyboardMarkup()
+    kb.add(StyledInlineButton(text="Buy Now", style="primary", url=get_buy_deeplink(pid)))
+    return text, kb
+
+
+def announce_stock_update(pid, added):
+    """Automatic stock-update announcement (Add Stock flow).
+
+    After stock is added to an AUTO product, do BOTH automatically:
+      1. Post the B&W stock-update message to the registered
+         announcement group (silent no-op when no group is linked).
+      2. Send the SAME message to ALL bot users.
+    Returns (group_posted, sent, failed). Never raises: every send is
+    guarded, so a failed post/broadcast can never break the stock add
+    itself or the admin's confirmation reply."""
+    if not added or added <= 0:
+        return (False, 0, 0)
+    text, kb = _stock_update_message(pid, added)
+    if text is None:
+        return (False, 0, 0)
+    group_posted = False
+    gid = get_announce_group_id()
+    if gid:
+        try:
+            bot.send_message(gid, text, reply_markup=kb, parse_mode="HTML")
+            group_posted = True
+        except Exception as e:
+            log.warning(f"Stock-update group post failed for group {gid}: {e}")
+    sent = failed = 0
+    for uid in all_user_ids():
+        try:
+            bot.send_message(uid, text, reply_markup=kb, parse_mode="HTML")
+            sent += 1
+        except Exception:
+            failed += 1
+    if failed:
+        log.warning(f"Stock-update broadcast for product {pid}: sent {sent}, failed {failed}")
+    else:
+        log.info(f"Stock-update broadcast for product {pid}: sent {sent} (group={'yes' if group_posted else 'no'})")
+    return (group_posted, sent, failed)
+
+
+def _category_update_message(fid):
+    """B&W new-category message (HTML) + Browse Shop keyboard.
+
+    Same clean shape as the stock-update message: ⬩➤ category name,
+    divider, then ⬩ lines. For a sub-category the full path
+    (Top › Sub) is shown; for a top-level category the name alone is
+    enough. Returns (text, kb) or (None, None) when the folder is
+    gone."""
+    row = get_folder_by_id(fid)
+    if not row:
+        return None, None
+    name = (row["name"] or "").strip()
+    path = folder_path_str(fid)
+    lines = [
+        f"⬩➤ <b>{safe_html(name)}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "⬩ <b>New Category Added</b>",
+    ]
+    if path and path != name:
+        lines.append(f"⬩ <b>Path:</b> <code>{safe_html(path)}</code>")
+    text = "\n".join(lines)
+    uname = BOT_USERNAME or "ZENBIO_PRO_AI"
+    kb = types.InlineKeyboardMarkup()
+    kb.add(StyledInlineButton(text="Browse Shop", style="primary", url=f"https://t.me/{uname}"))
+    return text, kb
+
+
+def announce_new_category(fid):
+    """Automatic new-category announcement.
+
+    When a new category (top-level or sub-category) is created, do BOTH
+    automatically:
+      1. Post the new-category message to the registered announcement
+         group (silent no-op when no group is linked).
+      2. Send the SAME message to ALL bot users.
+    Returns (group_posted, sent, failed). Never raises: every send is
+    guarded, so a failed post/broadcast can never break category
+    creation."""
+    text, kb = _category_update_message(fid)
+    if text is None:
+        return (False, 0, 0)
+    group_posted = False
+    gid = get_announce_group_id()
+    if gid:
+        try:
+            bot.send_message(gid, text, reply_markup=kb, parse_mode="HTML")
+            group_posted = True
+        except Exception as e:
+            log.warning(f"New-category group post failed for group {gid}: {e}")
+    sent = failed = 0
+    for uid in all_user_ids():
+        try:
+            bot.send_message(uid, text, reply_markup=kb, parse_mode="HTML")
+            sent += 1
+        except Exception:
+            failed += 1
+    if failed:
+        log.warning(f"New-category broadcast for folder {fid}: sent {sent}, failed {failed}")
+    else:
+        log.info(f"New-category broadcast for folder {fid}: sent {sent} (group={'yes' if group_posted else 'no'})")
+    return (group_posted, sent, failed)
 
 
 @bot.my_chat_member_handler()
