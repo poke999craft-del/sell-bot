@@ -7174,6 +7174,25 @@ def on_bot_chat_member(update):
         log.warning(f"my_chat_member handler error: {e}")
 
 
+@bot.message_handler(commands=["linkgroup"])
+def on_link_group(message):
+    """Admin-only: register THIS group as the announcement / force-join
+    group. Needed after a fresh deploy (empty DB) when the bot was
+    already in the group, so my_chat_member never fires and the
+    force-join check cannot approve anyone."""
+    try:
+        if message.from_user.id != ADMIN_ID:
+            return
+        if message.chat.type not in ("group", "supergroup"):
+            bot.reply_to(message, "Send /linkgroup inside the group.")
+            return
+        set_announce_group_id(message.chat.id)
+        log.info(f"Announcement group linked by admin: {message.chat.id} ({message.chat.title})")
+        bot.reply_to(message, "Group linked. Force-join check is active for this group.")
+    except Exception as e:
+        log.warning(f"linkgroup handler error: {e}")
+
+
 def _create_addprod_product(chat_id, data, reply_to=None):
     """Insert the wizard product and announce it. Called from the wizard
     finish step (real user message) and from the MANUAL type-picker callback
