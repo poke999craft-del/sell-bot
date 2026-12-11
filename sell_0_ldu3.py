@@ -283,8 +283,8 @@ TR = {
         "btn_verify": "✪ Verify Membership",
         "btn_join_ch1": "✪ Join @DARK67HACK",
         "btn_join_group": "✪ Join Group",
-        "force_join": "✪ <b>অ্যাক্সেস সীমাবদ্ধ — প্রথমে গ্রুপে জয়েন করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবটটি ব্যবহার করতে অবশ্যই প্রথমে নিচের <b>গ্রুপে</b> জয়েন করুন, তারপর <b>@DARK67HACK</b> চ্যানেলে জয়েন করুন:\n\n1. <b>Group</b> (আপডেট ও সাপোর্ট)\n2. <b>@DARK67HACK</b> (স্টক ও অফার)\n\nদুইটাতে জয়েন করার পর নিচে <b>Verify Membership</b> বাটনে ক্লিক করুন — সাথে সাথে ভেরিফাই হয়ে যাবে",
-        "verify_fail": "আপনি এখনো গ্রুপ এবং @DARK67HACK চ্যানেলে জয়েন করেননি!",
+        "force_join": "✪ <b>অ্যাক্সেস সীমাবদ্ধ — প্রথমে গ্রুপে জয়েন করুন</b>\n━━━━━━━━━━━━━━━━━━━━\n\nবটটি ব্যবহার করতে অবশ্যই নিচের <b>গ্রুপে</b> জয়েন করুন:\n\n<b>Group</b> (আপডেট ও সাপোর্ট)\n\nজয়েন করার পর নিচে <b>Verify Membership</b> বাটনে ক্লিক করুন — সাথে সাথে ভেরিফাই হয়ে যাবে",
+        "verify_fail": "আপনি এখনো গ্রুপে জয়েন করেননি!",
         "verified_ok": "✪ <b>ভেরিফিকেশন সম্পন্ন হয়েছে!</b>",
         "main_menu": "স্বাগতম, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>NEXORA AI ও ডিজিটাল স্টোর</b> — ইনস্ট্যান্ট অটো ডেলিভারি\n\n<b>আপনার আইডি:</b> <code>{uid}</code>\n<b>মোট ব্যবহারকারী:</b> <code>{total_u:,}</code>\n<b>ওয়ালেট ব্যালেন্স:</b> <code>${bal:.2f} USDT</code>\n<b>আজকের মার্কেট রেট:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\nনিচ থেকে একটি অপশন বেছে নিন:",
         "shop_header": "✿ <b>সকল ক্যাটাগরি ও লাইভ স্টক</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>সবুজ বাটন = স্টকে আছে | লাল বাটন = স্টক শেষ</i>\n\nযেকোনো ক্যাটাগরিতে ক্লিক করে অর্ডার করুন",
@@ -341,8 +341,8 @@ TR = {
         "btn_verify": "✪ Verify Membership",
         "btn_join_ch1": "✪ Join @DARK67HACK",
         "btn_join_group": "✪ Join Group",
-        "force_join": "✪ <b>𝐀𝐂𝐂𝐄𝐒𝐒 𝐑𝐄𝐒𝐓𝐑𝐈𝐂𝐓𝐄𝐃 — 𝐉𝐎𝐈𝐍 𝐓𝐇𝐄 𝐆𝐑𝐎𝐔𝐏 𝐅𝐈𝐑𝐒𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\nTo use this bot you MUST join the <b>group</b> first, then the <b>@DARK67HACK</b> channel:\n\n1. <b>Group</b> (updates & support)\n2. <b>@DARK67HACK</b> (stock & offers)\n\nAfter joining both, tap <b>Verify Membership</b> below — you will be verified instantly",
-        "verify_fail": "You have not joined the group and @DARK67HACK yet!",
+        "force_join": "✪ <b>𝐀𝐂𝐂𝐄𝐒𝐒 𝐑𝐄𝐒𝐓𝐑𝐈𝐂𝐓𝐄𝐃 — 𝐉𝐎𝐈𝐍 𝐓𝐇𝐄 𝐆𝐑𝐎𝐔𝐏 𝐅𝐈𝐑𝐒𝐓</b>\n━━━━━━━━━━━━━━━━━━━━\n\nTo use this bot you MUST join the <b>group</b> below:\n\n<b>Group</b> (updates & support)\n\nAfter joining, tap <b>Verify Membership</b> below — you will be verified instantly",
+        "verify_fail": "You have not joined the group yet!",
         "verified_ok": "✪ <b>𝐕𝐄𝐑𝐈𝐅𝐈𝐂𝐀𝐓𝐈𝐎𝐍 𝐂𝐎𝐌𝐏𝐋𝐄𝐓𝐄!</b>",
         "main_menu": "𝐖𝐄𝐋𝐂𝐎𝐌𝐄, {name} ⬩➤ 𝐃𝐑𝐗-𝐓𝐌\n━━━━━━━━━━━━━━━━━━━━\n\n<b>𝐍𝐄𝐗𝐎𝐑𝐀 𝐀𝐈 & 𝐃𝐈𝐆𝐈𝐓𝐀𝐋 𝐒𝐓𝐎𝐑𝐄</b> — 𝐈𝐍𝐒𝐓𝐀𝐍𝐓 𝐀𝐔𝐓𝐎 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐘\n\n<b>𝐘𝐎𝐔𝐑 𝐈𝐃:</b> <code>{uid}</code>\n<b>𝐓𝐎𝐓𝐀𝐋 𝐔𝐒𝐄𝐑𝐒:</b> <code>{total_u:,}</code>\n<b>𝐖𝐀𝐋𝐋𝐄𝐓 𝐁𝐀𝐋𝐀𝐍𝐂𝐄:</b> <code>${bal:.2f} USDT</code>\n<b>𝐃𝐀𝐈𝐋𝐘 𝐌𝐀𝐑𝐊𝐄𝐓 𝐑𝐀𝐓𝐄:</b> <code>1 USDT = ৳{rate:.2f} BDT</code>\n\n<i>𝐆𝐑𝐄𝐄𝐍 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 𝐁𝐔𝐓𝐓𝐎𝐍 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n𝐂𝐇𝐎𝐎𝐒𝐄 𝐀𝐍 𝐎𝐏𝐓𝐈𝐎𝐍 𝐁𝐄𝐋𝐎𝐖:",
         "shop_header": "✿ <b>𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 & 𝐋𝐈𝐕𝐄 𝐒𝐓𝐎𝐂𝐊</b>\n━━━━━━━━━━━━━━━━━━━━\n<i>𝐆𝐑𝐄𝐄𝐍 = 𝐈𝐍 𝐒𝐓𝐎𝐂𝐊 | 𝐑𝐄𝐃 = 𝐎𝐔𝐓 𝐎𝐅 𝐒𝐓𝐎𝐂𝐊</i>\n\n𝐓𝐀𝐏 𝐀𝐍𝐘 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐘 𝐓𝐎 𝐎𝐑𝐃𝐄𝐑",
@@ -2220,21 +2220,12 @@ def check_join(user_id: int) -> bool:
     except ApiTelegramException as e:
         log.warning(f"Group join check failed (bot not in group / not admin?): {e}")
         return False
-    for chat_id in (CHANNEL_1_ID, CHANNEL_2_ID):
-        try:
-            m = bot.get_chat_member(chat_id, user_id)
-            if m.status in ("left", "kicked"):
-                return False
-        except ApiTelegramException as e:
-            log.warning(f"Join check failed for {chat_id}: {e}")
-            return False
     return True
 
 def force_join_kb(user_id: int):
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         sbtn(t(user_id, "btn_join_group"), url=GROUP_URL, style="success"),
-        sbtn(t(user_id, "btn_join_ch1"), url=CHANNEL_1_URL, style="success"),
         sbtn(t(user_id, "btn_verify"), style="success", callback_data="verify"),
     )
     return kb
