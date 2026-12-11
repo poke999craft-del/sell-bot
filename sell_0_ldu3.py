@@ -27,7 +27,7 @@ from telebot.apihelper import ApiTelegramException
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # ---------------- CONFIG ----------------
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9135078244:AAHhcEMHdqf6tGIBi91lhW8CUjtMEMPkctM")  # set your bot token here or via BOT_TOKEN env var
+BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or ""
 ADMIN_ID = int(os.getenv("ADMIN_ID", "7930734250"))
 
 # ---- Local config file (2026-12-06): all cloud keys live in
